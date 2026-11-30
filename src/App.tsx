@@ -29,11 +29,26 @@ import {
 import type {
   AppView,
   DiceRollOutcome,
+  LlmTokenUsage,
   Participant,
   PendingResolution,
+  SessionTokenUsage,
   StorySession,
   StoryTurn,
 } from './types/story';
+
+function accumulateSessionTokenUsage(
+  prev: SessionTokenUsage | undefined,
+  incoming: LlmTokenUsage | undefined
+): SessionTokenUsage | undefined {
+  if (!incoming || incoming.totalTokens <= 0) return prev;
+  return {
+    lastTotal: incoming.totalTokens,
+    sessionTotal: (prev?.sessionTotal ?? 0) + incoming.totalTokens,
+    lastPrompt: incoming.promptTokens,
+    lastCompletion: incoming.completionTokens,
+  };
+}
 import {
   requestAiConditionCard,
   requestAiFinale,
@@ -311,45 +326,6 @@ export default function App() {
         roomVersionRef.current = Math.max(roomVersionRef.current, res.version);
       })
       .catch(() => {});
-
-    // Proactively request an AI-crafted first card tailored to the opening
-    void requestAiConditionCard({
-      session: newSession,
-      excludePrompts: [card.prompt],
-      preferType: 'keyword',
-    })
-      .then(({ card: aiCard }) => {
-        setSession((prev) => {
-          if (
-            !prev ||
-            prev.roomCode !== createdRoomCode ||
-            prev.turns.length > 0 ||
-            prev.isTurnLocked
-          ) {
-            return prev;
-          }
-          const upgraded: StorySession = {
-            ...prev,
-            activeCard: aiCard,
-            usedCardIds: [...prev.usedCardIds, aiCard.id],
-          };
-          void enqueueSync(() =>
-            pushSyncedRoomState(
-              upgraded.roomCode,
-              upgraded,
-              roomVersionRef.current
-            )
-          )
-            .then((r) => {
-              roomVersionRef.current = Math.max(roomVersionRef.current, r.version);
-            })
-            .catch(() => {});
-          return upgraded;
-        });
-      })
-      .catch(() => {
-        // Fallback universal card is already active
-      });
   };
 
   const handleJoinRoom = async (code: string, nickname: string) => {
@@ -447,11 +423,12 @@ export default function App() {
       excludePrompts,
       preferType: 'keyword',
     })
-      .then(({ card: aiCard }) => {
+      .then(({ card: aiCard, usage }) => {
         commitAndSyncSession({
           ...snapshot,
           activeCard: aiCard,
           usedCardIds: [...snapshot.usedCardIds, aiCard.id],
+          tokenUsage: accumulateSessionTokenUsage(snapshot.tokenUsage, usage),
         });
       })
       .catch(() => {
@@ -482,6 +459,19 @@ export default function App() {
         prologue: session.prologue,
         conditionCard: session.activeCard,
       });
+      if (res.usage) {
+        setSession((prev) =>
+          prev
+            ? {
+                ...prev,
+                tokenUsage: accumulateSessionTokenUsage(
+                  prev.tokenUsage,
+                  res.usage
+                ),
+              }
+            : prev
+        );
+      }
       playSoftClick(soundEnabled);
       return res;
     } catch (err: unknown) {
@@ -638,6 +628,16 @@ export default function App() {
       lockedById: null,
       activeCard: nextCard,
       usedCardIds: nextUsedIds,
+      rollingSummary:
+        gmOutcome.rollingSummary ?? activeSession.rollingSummary,
+      rollingSummaryThroughTurn:
+        typeof gmOutcome.rollingSummaryThroughTurn === 'number'
+          ? gmOutcome.rollingSummaryThroughTurn
+          : activeSession.rollingSummaryThroughTurn,
+      tokenUsage: accumulateSessionTokenUsage(
+        activeSession.tokenUsage,
+        gmOutcome.usage
+      ),
       endingSuggested: gmOutcome.suggestEnding
         ? {
             active: true,
@@ -701,7 +701,7 @@ export default function App() {
       displayRoll: rollD20(),
     });
     try {
-      const { actionText } = await requestAiTeammateTurn({
+      const { actionText, usage: teammateUsage } = await requestAiTeammateTurn({
         mode,
         session,
         participant: writer,
@@ -710,8 +710,15 @@ export default function App() {
       if (!actionText.trim()) {
         throw new Error('Auto-Complete 未生成有效内容，请重试。');
       }
+      const sessionWithTeammateUsage: StorySession = {
+        ...session,
+        tokenUsage: accumulateSessionTokenUsage(
+          session.tokenUsage,
+          teammateUsage
+        ),
+      };
       await resolveAndCommitTurn({
-        activeSession: session,
+        activeSession: sessionWithTeammateUsage,
         writer,
         playerText: actionText.trim(),
         wasPolished: false,
@@ -804,7 +811,15 @@ export default function App() {
     setFinaleError('');
     try {
       const report = await requestAiFinale({ session: targetSession });
-      const updated: StorySession = { ...targetSession, finale: report };
+      const { usage: finaleUsage, ...pureReport } = report;
+      const updated: StorySession = {
+        ...targetSession,
+        finale: pureReport,
+        tokenUsage: accumulateSessionTokenUsage(
+          targetSession.tokenUsage,
+          finaleUsage
+        ),
+      };
       commitAndSyncSession(updated);
     } catch (err: unknown) {
       setFinaleError(
@@ -945,6 +960,7 @@ export default function App() {
         branchName={statusBranch}
         onlineCount={onlineCount}
         hasActiveSession={Boolean(session)}
+        tokenUsage={session?.tokenUsage}
         onTriggerBossKey={() => setIsBossMode((prev) => !prev)}
       />
 

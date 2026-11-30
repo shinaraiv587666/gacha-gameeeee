@@ -2,6 +2,7 @@ import type {
   ConditionCard,
   DiceRollOutcome,
   FinaleReport,
+  LlmTokenUsage,
   Participant,
   StorySession,
   StoryTurn,
@@ -37,6 +38,8 @@ export async function requestGmResolve(params: {
     title: params.session.title,
     prologue: params.session.prologue,
     recentTurns: params.session.turns,
+    rollingSummary: params.session.rollingSummary ?? '',
+    rollingSummaryThroughTurn: params.session.rollingSummaryThroughTurn ?? 0,
     authorName: params.authorName,
     playerText: params.playerText,
     conditionCard: params.conditionCard,
@@ -47,28 +50,42 @@ export async function requestGmResolve(params: {
 }
 
 export async function requestAiConditionCard(params: {
-  session: Pick<StorySession, 'title' | 'prologue' | 'turns' | 'activeCard'>;
+  session: Pick<
+    StorySession,
+    | 'title'
+    | 'prologue'
+    | 'turns'
+    | 'activeCard'
+    | 'rollingSummary'
+    | 'rollingSummaryThroughTurn'
+  >;
   excludePrompts?: string[];
   preferType?: 'keyword' | 'event';
-}): Promise<{ card: ConditionCard }> {
-  return postJson<{ card: ConditionCard }>('/api/ai/condition-card', {
-    title: params.session.title,
-    prologue: params.session.prologue,
-    recentTurns: params.session.turns,
-    excludePrompts: params.excludePrompts ?? [params.session.activeCard.prompt],
-    preferType: params.preferType,
-  });
+}): Promise<{ card: ConditionCard; usage?: LlmTokenUsage }> {
+  return postJson<{ card: ConditionCard; usage?: LlmTokenUsage }>(
+    '/api/ai/condition-card',
+    {
+      title: params.session.title,
+      prologue: params.session.prologue,
+      recentTurns: params.session.turns,
+      rollingSummary: params.session.rollingSummary ?? '',
+      rollingSummaryThroughTurn: params.session.rollingSummaryThroughTurn ?? 0,
+      excludePrompts: params.excludePrompts ?? [params.session.activeCard.prompt],
+      preferType: params.preferType,
+    }
+  );
 }
 
 export async function requestAiPolish(params: {
   draft: string;
   prologue: string;
   conditionCard: ConditionCard;
-}): Promise<{ polishedText: string; editNote: string }> {
-  return postJson<{ polishedText: string; editNote: string }>(
-    '/api/ai/polish',
-    params
-  );
+}): Promise<{ polishedText: string; editNote: string; usage?: LlmTokenUsage }> {
+  return postJson<{
+    polishedText: string;
+    editNote: string;
+    usage?: LlmTokenUsage;
+  }>('/api/ai/polish', params);
 }
 
 export async function requestAiTeammateTurn(params: {
@@ -76,23 +93,30 @@ export async function requestAiTeammateTurn(params: {
   session: StorySession;
   participant: Participant;
   conditionCard: ConditionCard;
-}): Promise<{ actionText: string }> {
-  return postJson<{ actionText: string }>('/api/ai/teammate-turn', {
-    mode: params.mode,
-    title: params.session.title,
-    prologue: params.session.prologue,
-    recentTurns: params.session.turns,
-    participant: params.participant,
-    conditionCard: params.conditionCard,
-  });
+}): Promise<{ actionText: string; usage?: LlmTokenUsage }> {
+  return postJson<{ actionText: string; usage?: LlmTokenUsage }>(
+    '/api/ai/teammate-turn',
+    {
+      mode: params.mode,
+      title: params.session.title,
+      prologue: params.session.prologue,
+      recentTurns: params.session.turns,
+      rollingSummary: params.session.rollingSummary ?? '',
+      rollingSummaryThroughTurn: params.session.rollingSummaryThroughTurn ?? 0,
+      participant: params.participant,
+      conditionCard: params.conditionCard,
+    }
+  );
 }
 
 export async function requestAiFinale(params: {
   session: StorySession;
-}): Promise<FinaleReport> {
-  return postJson<FinaleReport>('/api/ai/finale', {
+}): Promise<FinaleReport & { usage?: LlmTokenUsage }> {
+  return postJson<FinaleReport & { usage?: LlmTokenUsage }>('/api/ai/finale', {
     title: params.session.title,
     prologue: params.session.prologue,
+    rollingSummary: params.session.rollingSummary ?? '',
+    rollingSummaryThroughTurn: params.session.rollingSummaryThroughTurn ?? 0,
     participants: params.session.participants,
     turns: params.session.turns as StoryTurn[],
   });
@@ -101,8 +125,8 @@ export async function requestAiFinale(params: {
 export async function requestAiRandomTeammate(params: {
   prologue?: string;
   existingNames?: string[];
-}): Promise<{ name: string; personality: string }> {
-  return postJson<{ name: string; personality: string }>(
+}): Promise<{ name: string; personality: string; usage?: LlmTokenUsage }> {
+  return postJson<{ name: string; personality: string; usage?: LlmTokenUsage }>(
     '/api/ai/random-teammate',
     {
       prologue: params.prologue ?? '',

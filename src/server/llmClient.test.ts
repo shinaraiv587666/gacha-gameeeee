@@ -1,23 +1,33 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  clearReasoningEffortCache,
   extractJsonObjectString,
   generateOpenAICompatJson,
+  generateOpenAICompatJsonWithUsage,
+  mergeTokenUsage,
   normalizeBaseUrl,
   resolveLlmConfig,
 } from './llmClient.ts';
 import {
   condenseKeywordAssert,
   normalizeAiGeneratedCard,
+  normalizeCompactKeywordCard,
   normalizeRandomTeammate,
   sanitizeHostFeedback,
   validateConditionCardServer,
 } from './gmHandlers.ts';
+import {
+  buildDenoisedStoryContext,
+  formatDenoisedTurn,
+  shouldRefreshRollingSummary,
+} from './contextWindow.ts';
 import { RoomStore, sanitizeRoomCode } from './roomStore.ts';
 import {
   formatDefectAwardTag,
   formatLogcatRollBadge,
   formatParticipantFilename,
+  formatTokenHeapLabel,
   normalizeRoomCodeInput,
   pickLocalRandomTeammate,
 } from '../utils/ideFormat.ts';
@@ -295,5 +305,126 @@ test('Android Studio IDE formatting helpers render authentic Logcat, filenames, 
   assert.notEqual(fallback.name, '老陈');
   assert.notEqual(fallback.name, '王大爷');
   assert.notEqual(fallback.name, '林小满');
+
+  assert.equal(formatTokenHeapLabel(840, 1420), 'Heap: 840 / 1.4k tok');
+  assert.equal(formatTokenHeapLabel(1460, 12840), 'Heap: 1.5k / 12.8k tok');
+});
+
+test('generateOpenAICompatJsonWithUsage sends reasoning_effort low, never thinking_budget, auto-downgrades on HTTP 400, and parses usage', async () => {
+  clearReasoningEffortCache();
+  const sentPayloads: Array<Record<string, unknown>> = [];
+
+  const mockFetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+    const parsedBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    sentPayloads.push(parsedBody);
+    // Simulate a third-party OpenAI-compatible provider rejecting reasoning_effort with HTTP 400
+    if ('reasoning_effort' in parsedBody) {
+      return new Response(
+        JSON.stringify({ error: { message: 'Unknown parameter: reasoning_effort' } }),
+        { status: 400, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        choices: [{ message: { content: '{"ok":true}' } }],
+        usage: { prompt_tokens: 320, completion_tokens: 110, total_tokens: 430 },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  }) as typeof fetch;
+
+  const cfg = {
+    baseUrl: 'https://compat-no-reasoning.example/v1',
+    apiKey: 'sk-key',
+    model: 'third-party-chat',
+  };
+
+  const first = await generateOpenAICompatJsonWithUsage<{ ok: boolean }>(
+    { systemPrompt: 's', userPrompt: 'u', maxTokens: 550 },
+    { config: cfg, fetchImpl: mockFetch }
+  );
+
+  assert.equal(sentPayloads.length, 2);
+  assert.equal(sentPayloads[0].reasoning_effort, 'low');
+  assert.equal('thinking_budget' in sentPayloads[0], false);
+  assert.equal('reasoning_effort' in sentPayloads[1], false);
+  assert.deepEqual(first.data, { ok: true });
+  assert.deepEqual(first.usage, {
+    promptTokens: 320,
+    completionTokens: 110,
+    totalTokens: 430,
+  });
+
+  // Second request to same model skips reasoning_effort immediately (1 call, no 400)
+  await generateOpenAICompatJsonWithUsage<{ ok: boolean }>(
+    { systemPrompt: 's', userPrompt: 'u2', maxTokens: 80 },
+    { config: cfg, fetchImpl: mockFetch }
+  );
+  assert.equal(sentPayloads.length, 3);
+  assert.equal('reasoning_effort' in sentPayloads[2], false);
+  assert.deepEqual(
+    mergeTokenUsage(first.usage, { promptTokens: 80, completionTokens: 20, totalTokens: 100 }),
+    { promptTokens: 400, completionTokens: 130, totalTokens: 530 }
+  );
+});
+
+test('denoised sliding-window context strips comments/dice/card logs and rolling summary refreshes only after >10 turns every 6 turns', () => {
+  const turns = Array.from({ length: 12 }, (_, idx) => ({
+    turnNumber: idx + 1,
+    authorName: `玩家${idx + 1}`,
+    playerText: `第${idx + 1}步动作`,
+    gmOutcome: {
+      roll: idx === 11 ? 3 : 15,
+      tier: idx === 11 ? 'crit_fail' : 'success',
+      comment: '绝不应出现的短评噪音',
+      expansion: `第${idx + 1}段白描`,
+      twist: idx === 11 ? '第12回合大失败突发' : '',
+      gmContinuation: `第${idx + 1}段白描`,
+    },
+  }));
+
+  const oneDenoised = formatDenoisedTurn(turns[0]);
+  assert.equal(oneDenoised.includes('绝不应出现的短评噪音'), false);
+  assert.equal(oneDenoised.includes('15'), false);
+  assert.equal(oneDenoised.includes('第1步动作'), true);
+  assert.equal(oneDenoised.includes('第1段白描'), true);
+
+  const ctx = buildDenoisedStoryContext({
+    title: '测试长篇',
+    prologue: '故事从走廊尽头开始。',
+    recentTurns: turns,
+    rollingSummary: '前四回合众人摸黑进屋。',
+    rollingSummaryThroughTurn: 4,
+  });
+  // Prologue + summary + last 8 turns (turns 5..12), excluding turns 1..4
+  assert.equal(ctx.includes('故事从走廊尽头开始'), true);
+  assert.equal(ctx.includes('前四回合众人摸黑进屋'), true);
+  assert.equal(ctx.includes('第4步动作'), false);
+  assert.equal(ctx.includes('第5步动作'), true);
+  assert.equal(ctx.includes('第12步动作'), true);
+  assert.equal(ctx.includes('突发：第12回合大失败突发'), true);
+  assert.equal(ctx.includes('绝不应出现的短评噪音'), false);
+
+  // Rolling summary cadence checks
+  assert.equal(shouldRefreshRollingSummary(10, 0).shouldRefresh, false);
+  assert.deepEqual(shouldRefreshRollingSummary(11, 0), {
+    shouldRefresh: true,
+    targetThroughTurn: 3,
+  });
+  // Should NOT refresh every turn (turns 12..16 skipped)
+  assert.equal(shouldRefreshRollingSummary(12, 3).shouldRefresh, false);
+  assert.equal(shouldRefreshRollingSummary(16, 3).shouldRefresh, false);
+  // Refreshes after stride of 6 turns (turn 17 -> target 9, delta 6)
+  assert.deepEqual(shouldRefreshRollingSummary(17, 3), {
+    shouldRefresh: true,
+    targetThroughTurn: 9,
+  });
+
+  // Compact string nextCard normalization
+  const compact = normalizeCompactKeywordCard('速溶咖啡', 't2');
+  assert.ok(compact);
+  assert.equal(compact.type, 'keyword');
+  assert.equal(compact.prompt, '速溶咖啡');
+  assert.equal(normalizeCompactKeywordCard('这是一整句非常长的环境描述，不能当词卡'), null);
 });
 

@@ -171,3 +171,23 @@ export function pickLocalRandomTeammate(
   const pool = candidates.length > 0 ? candidates : LOCAL_RANDOM_TEAMMATES;
   return pool[Math.floor(Math.random() * pool.length)];
 }
+
+/**
+ * Formats a token count concisely (e.g. 840 -> "840", 1420 -> "1.4k", 12840 -> "12.8k").
+ */
+export function formatTokenCountShort(count: number): string {
+  const safe = Math.max(0, Math.round(count));
+  if (safe < 1000) return String(safe);
+  return `${(safe / 1000).toFixed(1)}k`;
+}
+
+/**
+ * Formats current-turn and session-total LLM token usage to look like
+ * Android Studio's bottom-right heap memory indicator (e.g. "Heap: 1.4k / 12.8k tok").
+ */
+export function formatTokenHeapLabel(
+  lastTotal: number,
+  sessionTotal: number
+): string {
+  return `Heap: ${formatTokenCountShort(lastTotal)} / ${formatTokenCountShort(sessionTotal)} tok`;
+}

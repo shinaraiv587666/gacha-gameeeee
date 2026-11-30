@@ -26,6 +26,19 @@ export interface ConditionCard {
 
 export type RollTier = 'crit_fail' | 'partial' | 'success' | 'crit_success';
 
+export interface LlmTokenUsage {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+}
+
+export interface SessionTokenUsage {
+  lastTotal: number;
+  sessionTotal: number;
+  lastPrompt?: number;
+  lastCompletion?: number;
+}
+
 export interface DiceRollOutcome {
   roll: number;
   tier: RollTier;
@@ -42,6 +55,11 @@ export interface DiceRollOutcome {
   suggestEnding?: boolean;
   endingReason?: string;
   nextCard?: ConditionCard;
+  /** Optional rolling summary update persisted inside StorySession JSON (zero DB migration) */
+  rollingSummary?: string;
+  rollingSummaryThroughTurn?: number;
+  /** Token usage reported by the upstream OpenAI-compatible provider */
+  usage?: LlmTokenUsage;
 }
 
 export interface StoryTurn {
@@ -105,6 +123,10 @@ export interface StorySession {
     dismissed: boolean;
   };
   finale: FinaleReport | null;
+  /** Persisted inside existing JSONB room state — no SQL schema migration required */
+  rollingSummary?: string;
+  rollingSummaryThroughTurn?: number;
+  tokenUsage?: SessionTokenUsage;
 }
 
 export interface PendingResolution {

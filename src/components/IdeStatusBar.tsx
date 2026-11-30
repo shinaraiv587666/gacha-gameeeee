@@ -1,10 +1,13 @@
 import { GitBranch } from 'lucide-react';
 import { isSupabaseConfigured } from '../lib/supabase';
+import type { SessionTokenUsage } from '../types/story';
+import { formatTokenHeapLabel } from '../utils/ideFormat';
 
 interface IdeStatusBarProps {
   branchName: string;
   onlineCount: number;
   hasActiveSession: boolean;
+  tokenUsage?: SessionTokenUsage;
   onTriggerBossKey: () => void;
 }
 
@@ -12,6 +15,7 @@ export function IdeStatusBar({
   branchName,
   onlineCount,
   hasActiveSession,
+  tokenUsage,
   onTriggerBossKey,
 }: IdeStatusBarProps) {
   const supabaseReady = isSupabaseConfigured();
@@ -20,6 +24,16 @@ export function IdeStatusBar({
     : hasActiveSession
     ? `Supabase: Connected (${onlineCount} online)`
     : 'Supabase: Connected';
+
+  const heapLabel =
+    tokenUsage && tokenUsage.sessionTotal > 0
+      ? formatTokenHeapLabel(tokenUsage.lastTotal, tokenUsage.sessionTotal)
+      : null;
+
+  const heapTitle =
+    tokenUsage && tokenUsage.sessionTotal > 0
+      ? `最近请求: ${tokenUsage.lastTotal} tok (in ${tokenUsage.lastPrompt ?? 0} / out ${tokenUsage.lastCompletion ?? 0}) · 本局累计: ${tokenUsage.sessionTotal} tok`
+      : undefined;
 
   return (
     <footer
@@ -43,13 +57,25 @@ export function IdeStatusBar({
       </div>
 
       <div className="flex items-center gap-2.5 shrink-0">
-        <span>UTF-8</span>
-        <span className="text-[#4E5157]">|</span>
-        <span>LF</span>
-        <span className="text-[#4E5157]">|</span>
-        <span>Kotlin</span>
-        <span className="text-[#4E5157]">|</span>
+        <span className="hidden md:inline">UTF-8</span>
+        <span className="hidden md:inline text-[#4E5157]">|</span>
+        <span className="hidden md:inline">LF</span>
+        <span className="hidden md:inline text-[#4E5157]">|</span>
+        <span className="hidden sm:inline">Kotlin</span>
+        <span className="hidden sm:inline text-[#4E5157]">|</span>
         <span className="text-[#6AAB73]">{syncLabel}</span>
+        {heapLabel && (
+          <>
+            <span className="text-[#4E5157]">|</span>
+            <span
+              data-testid="ide-heap-usage"
+              title={heapTitle}
+              className="text-[#6F737A] tabular-nums"
+            >
+              {heapLabel}
+            </span>
+          </>
+        )}
       </div>
     </footer>
   );
