@@ -69,51 +69,65 @@ export function drawConditionCard(
 }
 
 /**
- * Strictly validates whether player input genuinely includes or references
- * the round's condition card. Rejects gibberish/short inputs like "111" or
- * unrelated actions so fake "integrated" badges can never appear.
+ * Checks whether player text is empty, pure digits, or repeated gibberish (e.g. "111", "aaa").
+ */
+export function isGibberishInput(text: string): boolean {
+  const normalized = text.trim();
+  const contentOnly = normalized.replace(/[\s\p{P}\p{S}]+/gu, '');
+  if (contentOnly.length < 2) return true;
+  if (/^\d+$/.test(contentOnly)) return true;
+  if (/^(.)\1+$/.test(contentOnly)) return true;
+  return false;
+}
+
+/**
+ * Checks if player text organically echoes an optional 2-4 char bonus token
+ * from a background EnvEvent card (never required, never penalized).
+ */
+export function checkEnvEventBonus(text: string, card: ConditionCard): boolean {
+  if (card.type !== 'event' || isGibberishInput(text)) return false;
+  const normalized = text.trim();
+  if (card.matchTokens && card.matchTokens.length > 0) {
+    return card.matchTokens.some(
+      (tok) => tok.length >= 2 && tok.length <= 5 && normalized.includes(tok)
+    );
+  }
+  return false;
+}
+
+/**
+ * Validates condition card rules:
+ * - keyword (Assert): strictly requires the 2-5 char keyword (or core token) to appear.
+ * - event (W/EnvEvent): background scene prompt only; NEVER runs exact-sentence string
+ *   matching — any non-gibberish narrative response passes without penalty.
  */
 export function validateConditionCard(
   text: string,
   card: ConditionCard
 ): boolean {
+  if (isGibberishInput(text)) return false;
   const normalized = text.trim();
-  const contentOnly = normalized.replace(/[\s\p{P}\p{S}]+/gu, '');
-  if (contentOnly.length < 2) return false;
 
-  // Reject pure digits / repeated single characters (e.g. "111", "aaa", "哈哈哈")
-  if (/^\d+$/.test(contentOnly)) return false;
-  if (/^(.)\1+$/.test(contentOnly)) return false;
-
-  if (card.type === 'keyword') {
-    if (normalized.includes(card.prompt)) return true;
-
-    // Strip optional leading quantity/measure word like 一盘 / 一枚 / 半张 / 一份 / 一阵
-    const core = card.prompt.replace(/^[一两半][盘张本个把件块串条只枚份阵句]/, '');
-    if (core.length >= 2 && normalized.includes(core)) return true;
-
-    // Check explicit semantic tokens if provided (e.g. 炒饭, 优惠券, 怀表)
-    if (card.matchTokens && card.matchTokens.length > 0) {
-      return card.matchTokens.some((tok) => tok.length >= 2 && normalized.includes(tok));
-    }
-
-    // Fallback: noun after 的 (must be >= 2 chars)
-    const afterDe = core.split('的').pop() ?? '';
-    if (afterDe.length >= 2 && normalized.includes(afterDe)) return true;
-
-    return false;
+  if (card.type === 'event') {
+    return true;
   }
 
-  // Event card: require meaningful response (>= 5 chars) + matching explicit anchor token
-  if (contentOnly.length < 5) return false;
+  if (normalized.includes(card.prompt)) return true;
+
+  // Strip optional leading quantity/measure word like 一盘 / 一枚 / 半张
+  const core = card.prompt.replace(/^[一两半][盘张本个把件块串条只枚份阵句]/, '');
+  if (core.length >= 2 && normalized.includes(core)) return true;
+
   if (card.matchTokens && card.matchTokens.length > 0) {
-    return card.matchTokens.some((tok) => normalized.includes(tok));
+    return card.matchTokens.some(
+      (tok) => tok.length >= 2 && normalized.includes(tok)
+    );
   }
-  const tokens = card.prompt
-    .replace(/[，。！？、：“”《》\s]/g, '')
-    .match(/.{2}/g);
-  if (!tokens || tokens.length === 0) return false;
-  return tokens.some((tok) => normalized.includes(tok));
+
+  const afterDe = core.split('的').pop() ?? '';
+  if (afterDe.length >= 2 && normalized.includes(afterDe)) return true;
+
+  return false;
 }
 
 // Backwards-compatible alias

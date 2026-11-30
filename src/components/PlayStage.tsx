@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  checkEnvEventBonus,
   countCharacters,
   validateConditionCard,
 } from '../game/engine';
@@ -95,11 +96,13 @@ function GutterColumn({
 function LogcatDiceStrip({
   roll,
   tier,
+  cardType,
   cardIntegrated,
   isRolling,
 }: {
   roll: number;
   tier?: DiceRollOutcome['tier'];
+  cardType?: 'keyword' | 'event';
   cardIntegrated?: boolean;
   isRolling?: boolean;
 }) {
@@ -108,6 +111,7 @@ function LogcatDiceStrip({
   const isSuccess = !isRolling && tier === 'success';
   const isPartial = !isRolling && tier === 'partial';
   const isCritFail = !isRolling && tier === 'crit_fail';
+  const isEvent = cardType === 'event';
 
   const stripClasses = isRolling
     ? 'bg-[#26282E] border-[#393B40] text-[#9DA0A8]'
@@ -133,7 +137,25 @@ function LogcatDiceStrip({
       {!isRolling && typeof cardIntegrated === 'boolean' && (
         <>
           <span className="opacity-35">|</span>
-          {cardIntegrated ? (
+          {isEvent ? (
+            cardIntegrated ? (
+              <span
+                data-testid="card-status-matched"
+                className="inline-flex items-center gap-1 text-[#868A91]"
+              >
+                <Check className="w-3 h-3 text-[#6AAB73]" />
+                ENV_CTX
+              </span>
+            ) : (
+              <span
+                data-testid="card-status-missed"
+                className="inline-flex items-center gap-1 text-[#F75464] font-semibold"
+              >
+                <X className="w-3 h-3" />
+                INVALID_INPUT (-4)
+              </span>
+            )
+          ) : cardIntegrated ? (
             <span
               data-testid="card-status-matched"
               className="inline-flex items-center gap-1 text-[#6AAB73]"
@@ -208,7 +230,10 @@ export function PlayStage({
     (p) => p.id === session.lockedById
   );
 
-  const liveCardMatched = validateConditionCard(draft, session.activeCard);
+  const isActiveEventCard = session.activeCard.type === 'event';
+  const liveCardMatched = !isActiveEventCard
+    ? validateConditionCard(draft, session.activeCard)
+    : checkEnvEventBonus(draft, session.activeCard);
   const draftChars = countCharacters(draft);
 
   // Subtle audio cues ONLY if user explicitly unmuted
@@ -420,9 +445,11 @@ export function PlayStage({
                       {turn.wasPolished && (
                         <span className="text-[#C77DBB]">@Polished</span>
                       )}
-                      <span className="ml-auto text-[#6F737A]">
-                        Assert: 「{turn.conditionCard.prompt}」
-                      </span>
+                      {!isEventCard && (
+                        <span className="ml-auto text-[#6F737A]">
+                          Assert: 「{turn.conditionCard.prompt}」
+                        </span>
+                      )}
                     </div>
 
                     <div
@@ -441,6 +468,7 @@ export function PlayStage({
                     <LogcatDiceStrip
                       roll={turn.gmOutcome.roll}
                       tier={turn.gmOutcome.tier}
+                      cardType={turn.conditionCard.type}
                       cardIntegrated={turn.gmOutcome.cardIntegrated}
                     />
                   </div>
@@ -512,6 +540,7 @@ export function PlayStage({
                     <LogcatDiceStrip
                       roll={pendingResolution.displayRoll}
                       tier={pendingResolution.gmOutcome?.tier}
+                      cardType={pendingResolution.conditionCard.type}
                       cardIntegrated={pendingResolution.gmOutcome?.cardIntegrated}
                       isRolling={pendingResolution.phase === 'rolling'}
                     />
@@ -583,27 +612,46 @@ export function PlayStage({
               className="flex flex-wrap items-center gap-2 min-w-0 font-mono text-[11.5px]"
             >
               {session.activeCard.type === 'keyword' ? (
-                <span className="text-[#E0AF68]">
-                  TODO [Assert]: 必须包含「{session.activeCard.prompt}」
-                </span>
+                <>
+                  <span className="text-[#E0AF68]">
+                    TODO [Assert]: 必须包含「{session.activeCard.prompt}」
+                  </span>
+                  {liveCardMatched ? (
+                    <span
+                      data-testid="live-assert-passed"
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#213125] border border-[#6AAB73]/45 text-[#6AAB73] font-semibold text-[10.5px]"
+                    >
+                      <Check className="w-3 h-3" />
+                      PASSED
+                    </span>
+                  ) : (
+                    <span className="text-[10.5px] text-[#7A7E85]">
+                      (待命中)
+                    </span>
+                  )}
+                </>
               ) : (
-                <span className="text-[#E0AF68]">
-                  WARN [EnvEvent]: {session.activeCard.prompt}
-                </span>
-              )}
-
-              {liveCardMatched ? (
-                <span
-                  data-testid="live-assert-passed"
-                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#213125] border border-[#6AAB73]/45 text-[#6AAB73] font-semibold text-[10.5px]"
-                >
-                  <Check className="w-3 h-3" />
-                  PASSED
-                </span>
-              ) : (
-                <span className="text-[10.5px] text-[#7A7E85]">
-                  (待命中)
-                </span>
+                <>
+                  <span className="text-[#E0AF68]">
+                    W/EnvEvent: {session.activeCard.prompt}
+                  </span>
+                  {liveCardMatched ? (
+                    <span
+                      data-testid="live-env-bonus"
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#213125] border border-[#6AAB73]/45 text-[#6AAB73] font-semibold text-[10.5px]"
+                    >
+                      <Check className="w-3 h-3" />
+                      BONUS
+                    </span>
+                  ) : (
+                    <span
+                      data-testid="env-event-bg-hint"
+                      className="text-[10.5px] text-[#7A7E85]"
+                    >
+                      (背景提示 · 无需精确匹配)
+                    </span>
+                  )}
+                </>
               )}
             </div>
           </div>

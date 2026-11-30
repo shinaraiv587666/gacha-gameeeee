@@ -19,43 +19,91 @@ export function classifyRollServer(roll: number): {
   return { tier: 'crit_success', tierLabel: '大成功' };
 }
 
+export function isGibberishServer(text: string): boolean {
+  const normalized = text.trim();
+  const contentOnly = normalized.replace(/[\s\p{P}\p{S}]+/gu, '');
+  if (contentOnly.length < 2) return true;
+  if (/^\d+$/.test(contentOnly)) return true;
+  if (/^(.)\1+$/.test(contentOnly)) return true;
+  return false;
+}
+
 export function validateConditionCardServer(
   text: string,
   card?: { type?: string; prompt?: string; matchTokens?: string[] }
 ): boolean {
   if (!card || !card.prompt) return false;
-  const normalized = text.trim();
-  const contentOnly = normalized.replace(/[\s\p{P}\p{S}]+/gu, '');
-  if (contentOnly.length < 2) return false;
-  if (/^\d+$/.test(contentOnly)) return false;
-  if (/^(.)\1+$/.test(contentOnly)) return false;
+  if (isGibberishServer(text)) return false;
 
-  if (card.type === 'keyword') {
-    if (normalized.includes(card.prompt)) return true;
-    const core = card.prompt.replace(/^[一两半][盘张本个把件块串条只枚份阵句]/, '');
-    if (core.length >= 2 && normalized.includes(core)) return true;
-    if (Array.isArray(card.matchTokens) && card.matchTokens.length > 0) {
-      return card.matchTokens.some(
-        (tok) =>
-          typeof tok === 'string' && tok.length >= 2 && normalized.includes(tok)
-      );
-    }
-    const afterDe = core.split('的').pop() ?? '';
-    if (afterDe.length >= 2 && normalized.includes(afterDe)) return true;
-    return false;
+  // W/EnvEvent is a background scene prompt only — NEVER enforce full-sentence string matching
+  if (card.type === 'event') {
+    return true;
   }
 
-  if (contentOnly.length < 5) return false;
+  const normalized = text.trim();
+  if (normalized.includes(card.prompt)) return true;
+  const core = card.prompt.replace(/^[一两半][盘张本个把件块串条只枚份阵句]/, '');
+  if (core.length >= 2 && normalized.includes(core)) return true;
   if (Array.isArray(card.matchTokens) && card.matchTokens.length > 0) {
     return card.matchTokens.some(
-      (tok) => typeof tok === 'string' && tok.length >= 1 && normalized.includes(tok)
+      (tok) =>
+        typeof tok === 'string' && tok.length >= 2 && normalized.includes(tok)
     );
   }
-  const tokens = card.prompt
-    .replace(/[，。！？、：“”《》\s]/g, '')
-    .match(/.{2}/g);
-  if (!tokens || tokens.length === 0) return false;
-  return tokens.some((tok) => normalized.includes(tok));
+  const afterDe = core.split('的').pop() ?? '';
+  if (afterDe.length >= 2 && normalized.includes(afterDe)) return true;
+  return false;
+}
+
+/**
+ * Condenses an AI-produced keyword prompt to a strict 2-5 character concrete term.
+ * Rejects full sentences so Assert cards never force awkward verbatim repetition.
+ */
+export function condenseKeywordAssert(
+  rawPrompt: string,
+  matchTokens: string[] = []
+): string | null {
+  const clean = rawPrompt.trim().replace(/[「」『』《》“”"'`]/g, '');
+  const hasSentencePunct = /[，。！？、；：]/.test(clean);
+
+  if (!hasSentencePunct && clean.length >= 2 && clean.length <= 5) {
+    return clean;
+  }
+
+  // Strip leading measure word (e.g. 一把生锈铁锁 -> 生锈铁锁)
+  const stripped = clean.replace(/^[一两三半这那][盘张本个把件块串条只枚份阵句位双对]/, '');
+  if (!/[，。！？、；：]/.test(stripped) && stripped.length >= 2 && stripped.length <= 5) {
+    return stripped;
+  }
+
+  // Try extracting noun phrase after 的
+  const afterDe = stripped.split('的').pop()?.trim() ?? '';
+  if (!/[，。！？、；：]/.test(afterDe) && afterDe.length >= 2 && afterDe.length <= 5) {
+    return afterDe;
+  }
+
+  // Try picking the cleanest 2-5 char matchToken
+  const goodToken = matchTokens.find(
+    (t) => !/[，。！？、；：]/.test(t) && t.length >= 2 && t.length <= 5
+  );
+  if (goodToken) {
+    return goodToken;
+  }
+
+  return null;
+}
+
+/**
+ * Strips exclamation marks and clamps GM short feedback to a deadpan <= 22 chars.
+ */
+export function sanitizeHostFeedback(raw: string, fallback: string): string {
+  const cleaned = raw
+    .trim()
+    .replace(/[！!]+/g, '。')
+    .replace(/。+/g, '。')
+    .replace(/^["'「]+|["'」]+$/g, '');
+  if (!cleaned) return fallback;
+  return cleaned.length > 24 ? `${cleaned.slice(0, 23).replace(/[，,、]$/, '')}。` : cleaned;
 }
 
 /**
@@ -69,35 +117,40 @@ export function normalizeAiGeneratedCard(
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
   const type = obj.type === 'event' ? 'event' : obj.type === 'keyword' ? 'keyword' : null;
-  const prompt = typeof obj.prompt === 'string' ? obj.prompt.trim() : '';
-  if (!type || prompt.length < 2 || prompt.length > 80) return null;
-
-  const hint =
-    typeof obj.hint === 'string' && obj.hint.trim().length > 0
-      ? obj.hint.trim().slice(0, 60)
-      : type === 'keyword'
-      ? '将这个贴合当前剧情的关键词自然融入你的行动或台词中。'
-      : '在你的行动中顺势回应这场贴合当前场景的突发状况。';
+  const rawPrompt = typeof obj.prompt === 'string' ? obj.prompt.trim() : '';
+  if (!type || rawPrompt.length < 2 || rawPrompt.length > 80) return null;
 
   const rawTokens = Array.isArray(obj.matchTokens)
     ? obj.matchTokens
         .filter((t): t is string => typeof t === 'string')
         .map((t) => t.trim())
-        .filter((t) => t.length >= (type === 'keyword' ? 2 : 1) && t.length <= 16)
+        .filter((t) => t.length >= 2 && t.length <= 6)
     : [];
 
-  // Ensure keyword cards always include the core phrase in matchTokens
-  const dedupedTokens = Array.from(new Set(rawTokens)).slice(0, 6);
-  if (type === 'keyword' && dedupedTokens.length === 0) {
-    const core = prompt.replace(/^[一两半][盘张本个把件块串条只枚份阵句]/, '');
-    if (core.length >= 2) dedupedTokens.push(core);
+  let finalPrompt = rawPrompt;
+  if (type === 'keyword') {
+    const condensed = condenseKeywordAssert(rawPrompt, rawTokens);
+    if (!condensed) return null;
+    finalPrompt = condensed;
   }
+
+  const hint =
+    typeof obj.hint === 'string' && obj.hint.trim().length > 0
+      ? obj.hint.trim().slice(0, 50)
+      : type === 'keyword'
+      ? '自然带入这个词即可。'
+      : '场景背景提示，顺势接戏即可，无需复读原文。';
+
+  const dedupedTokens =
+    type === 'keyword'
+      ? Array.from(new Set([finalPrompt, ...rawTokens.filter((t) => t.length <= 5)])).slice(0, 4)
+      : rawTokens.filter((t) => t.length >= 2 && t.length <= 4).slice(0, 1);
 
   return {
     id: `ai-card-${seedSuffix}-${Math.random().toString(36).slice(2, 6)}`,
     type,
     label: type === 'keyword' ? '必含关键词卡' : '突发环境事件',
-    prompt,
+    prompt: finalPrompt,
     hint,
     matchTokens: dedupedTokens.length > 0 ? dedupedTokens : undefined,
   };
@@ -182,12 +235,18 @@ export async function handleGmResolve(
       };
     }
 
+    const isEventCard = conditionCard.type === 'event';
+    const isGibberish = isGibberishServer(playerText);
     const serverCardMatched = validateConditionCardServer(
       playerText,
       conditionCard
     );
-    const cardMatched =
-      strictCardMatched === false ? false : serverCardMatched;
+    // EnvEvent NEVER triggers exact-sentence mismatch penalties (unless pure gibberish like "111")
+    const cardMatched = isEventCard
+      ? !isGibberish
+      : strictCardMatched === false
+      ? false
+      : serverCardMatched;
 
     const rawRoll = Math.max(
       1,
@@ -197,20 +256,21 @@ export async function handleGmResolve(
     const { tier, tierLabel } = classifyRollServer(safeRoll);
     const inputLength = playerText.replace(/\s+/g, '').length;
     const lengthGuide =
-      inputLength < 35
-        ? '玩家输入非常简短，请你用 90-140 字丰富画面感与场景后果，帮故事撑起节奏。'
-        : inputLength > 140
-        ? '玩家已经写了较长段落，请你用 60-100 字精准接住重点并给出爽快结果，避免冗长重复。'
-        : '请你用 75-120 字紧接玩家行动推进剧情后果，留出下一个接棒钩子。';
+      inputLength > 120
+        ? '严格控制在 80~100 字以内，只结算眼前动作的直接后果，留一个话口给下家，绝不多演。'
+        : '严格控制在 80~120 字以内，只结算眼前动作的直接后果，留一个自然好玩的话口或悬念给下一位玩家，绝不替玩家连演好几幕。';
 
-    const cardEnforcementRule = cardMatched
-      ? `【系统词卡校验：已触发】玩家文本中包含了本回合条件卡「${conditionCard.prompt ?? ''}」。请你评价融入是否自然巧妙，并给出 1 句犀利点评。`
-      : `【系统硬性校验：未触发词卡！（惩罚已生效：原骰 ${rawRoll} 扣除 4 点惩罚 → 最终 ${safeRoll} 点）】
-玩家输入的内容（例如乱打数字、敷衍水字数或完全跑题）根本没有融入本回合条件卡「${conditionCard.prompt ?? ''}」！
-你必须严格遵守以下惩罚指令：
+    const cardEnforcementRule = isEventCard
+      ? cardMatched
+        ? `【突发环境事件（仅作背景提示，不走字符串扣分）】本回合环境背景是「${conditionCard.prompt ?? ''}」。不要求玩家复读原文，严禁以没包含原句为由扣分或指责跑题；你只需顺着当前环境和玩家动作自然结算，并给一句冷面简洁短评（20字以内，禁感叹号）。`
+        : `【系统判定：无效敷衍输入（已扣 4 点 → ${safeRoll} 点）】玩家输入了纯数字或乱码水字数。cardIntegrated 必须为 false，cardFeedback 冷面吐槽一句（20字以内，禁感叹号），gmContinuation 写一句因此发呆走神导致的尴尬后果。`
+      : cardMatched
+      ? `【关键词 Assert 校验：已命中】玩家带入了关键词「${conditionCard.prompt ?? ''}」。给一句冷面毒舌、克制简洁的短评（严格 20 字以内，禁用感叹号和夸夸词）。`
+      : `【关键词 Assert 校验：未命中（原骰 ${rawRoll} 扣 4 点 → 最终 ${safeRoll} 点）】
+玩家没有带入本回合必含词「${conditionCard.prompt ?? ''}」。
 - cardIntegrated 必须为 false；
-- cardFeedback 必须当场毒舌吐槽玩家敷衍或跑题（点明没带条件卡并被扣除了判定加成），严禁无脑夸奖！
-- gmContinuation 必须体现“因为无视规则/敷衍走神而触发的尴尬惩罚或倒霉后果”，严禁替玩家圆场吹捧！`;
+- cardFeedback 必须冷面直接点破没带词扣分（严格 20 字以内，禁用感叹号，严禁夸奖）；
+- gmContinuation 必须写出因为跑题走神导致的尴尬后果，严禁帮玩家圆场。`;
 
     const contextText = formatHistoryContext(title, prologue, recentTurns);
     const nextCardPreferType = turnNumber % 3 === 0 ? 'event' : 'keyword';
@@ -220,35 +280,46 @@ export async function handleGmResolve(
 ---
 ${STYLE_ADAPTATION_RULE}
 
-【本回合待裁决行动】
-执笔者：${authorName}（第 ${turnNumber} 回合）
-本回合条件卡（${conditionCard.label ?? '条件卡'}）：「${conditionCard.prompt ?? ''}」
-玩家写下的行动：
+【本回合待结算行动】
+作者：${authorName}（第 ${turnNumber} 回合）
+本回合${isEventCard ? '环境背景事件（非精确匹配）' : '必含关键词 Assert'}：「${conditionCard.prompt ?? ''}」
+玩家写下的内容：
 「${playerText}」
 
 ${cardEnforcementRule}
 
-【系统掷骰结果】
-D20 最终点数：${safeRoll} / 20（判定等级：${tierLabel}；分档：18-20大成功，11-17成功，6-10勉强过关，1-5大失败）
+【D20 判定结果】
+最终点数：${safeRoll} / 20（档位：${tierLabel}；18-20大成功，11-17成功，6-10勉强过关，1-5大失败）
 
-请你作为高自由度协作故事引擎的 AI 主持裁判，顺着当前故事的世界观与文风完成本回合裁决，并同时结合最新剧情，为下一回合动态生成 1 张高度贴合本局世界观和画风的新条件卡（建议本张优先类型：${nextCardPreferType === 'event' ? 'event 突发环境事件' : 'keyword 必含关键词卡'}，且不能与当前条件卡重复）。
-严格只输出一个合法 JSON 对象（不要任何 Markdown 解释），包含以下字段：
+【去 AI 味铁律（必须逐条遵守）】
+1. cardFeedback 严格 20 字以内，冷面、毒舌、克制平淡（像老练测试/吐槽损友），禁用感叹号（！），严禁使用“丝滑”“满分”“拉满”“堪称典范”“太绝了”“不愧是”“精彩”“妙啊”“笑死”“画龙点睛”“神来之笔”“完美融入”等廉价捧哏词。
+2. gmContinuation 严格控制在 80~120 字以内：只写玩家这一动作的直接后果，最后留一个自然话口或小悬念给下家，严禁替角色连演两三幕大戏，也严禁替下家做决定。
+3. 严禁强行把日常/悬疑/喜剧剧情拐进玄幻修仙、灵气异能、霸总言情或廉价网文套路（禁用“瞳孔地震”“嘴角勾起一抹邪魅”“命运的齿轮”“神秘黑影闪过”等陈词滥调），紧贴当前故事本身的逻辑与画风。
+4. nextCard 若为 keyword，prompt 必须严格是 2~5 个字的具体词或短语（如“旧硬币”“外卖单”“裂屏手机”“说漏嘴”），绝不能写成长句；若为 event，写一句 14~28 字的环境变化，matchTokens 只给 1 个 2~4 字的核心词。
+
+严格只输出一个合法 JSON 对象（不要 Markdown 代码块外文字）：
 {
-  "cardIntegrated": ${cardMatched ? 'boolean（自然融入为 true，生硬胡扯为 false）' : 'false（系统硬性判定，必须为 false）'},
-  "cardFeedback": "string（20-40字，风趣犀利的条件卡点评）",
+  "cardIntegrated": ${cardMatched ? 'true' : 'false'},
+  "cardFeedback": "string（严格<=20字，冷面简洁短评，禁止感叹号和油腻夸奖）",
   "gmContinuation": "string（${lengthGuide}）",
   "criticalTwist": ${
     tier === 'crit_fail'
-      ? '"string（本回合触发1-5点大失败！必须编写55-100字贴合当前世界观、意料之外且笑点密集的离谱反转剧情）"'
-      : '""（未触发大失败，必须为空字符串）'
+      ? '"string（触发1-5点大失败：写50-85字贴合当前画风的写实乌龙或冷幽默翻车反转，禁网文尬演与强行玄幻）"'
+      : '""'
   },
-  "suggestEnding": "boolean（仅当回合数>=5且刚好到达极佳高潮/收尾点时为 true，否则 false）",
-  "endingReason": "string（suggestEnding 为 true 时写1句理由，否则空字符串）",
+  "suggestEnding": "boolean（仅当回合数>=5且刚好到达自然收尾点时为 true，否则 false）",
+  "endingReason": "string（suggestEnding 为 true 时写1句克制理由，否则空字符串）",
   "nextCard": {
-    "type": "keyword 或 event",
-    "prompt": "若为 keyword，给出 4-10 字贴合当前世界观的具体物件/意象/概念；若为 event，给出 16-34 字贴合当前场景的突发状况",
-    "hint": "15-28字简短灵感提示",
-    "matchTokens": ["2到4个便于前端自动检测命中的核心词"]
+    "type": "${nextCardPreferType}",
+    "prompt": "${
+      nextCardPreferType === 'event'
+        ? '14-28字贴合当前场景的自然环境变化'
+        : '严格2-5字具体名词或短语（禁长句）'
+    }",
+    "hint": "10-20字简短提示",
+    "matchTokens": ["${
+      nextCardPreferType === 'event' ? '1个2-4字核心词' : '1到2个2-4字匹配词'
+    }"]
   }
 }`;
 
@@ -262,17 +333,27 @@ D20 最终点数：${safeRoll} / 20（判定等级：${tierLabel}；分档：18-
       nextCard?: unknown;
     }>({
       systemPrompt:
-        '你是极具叙事掌控力与幽默感的中文轻跑团小说主持人（GM）。你没有任何固定题材偏见，总是严格依据房主的开篇序章和现有剧情自动适配世界观、时代背景与行文风格。坚持铁面规则：玩家认真写且融入词卡时给出精彩回馈；玩家敷衍、乱输入数字或无视词卡时必须当场毒舌吐槽并执行扣分惩罚剧情，绝不无脑夸奖。在 1-5 点大失败时制造贴合世界观且拍案叫绝的离谱反转。必须严格只输出合法 JSON 对象，全部使用简体中文。',
+        '你是一个冷面、克制、人话十足的中文故事结算引擎（@RuntimeEngine）。绝不端着架子当夸夸群捧哏，绝不写感叹号堆砌的油腻点评，也绝不把正常故事强行拐去玄幻修仙或网文霸总套路。你只做三件事：用<=20字的冷面短评点评本回合；用80~120字干净利落地结算当前动作的直接后果并留一个话口给下家；给下一回合出精准贴题的2~5字词卡或自然环境事件。只输出合法 JSON，全部使用简体中文。',
       userPrompt,
     });
 
-    const finalCardIntegrated = cardMatched
+    const finalCardIntegrated = isEventCard
+      ? cardMatched
+      : cardMatched
       ? Boolean(parsed.cardIntegrated)
       : false;
     const nextCard = normalizeAiGeneratedCard(
       parsed.nextCard,
       `turn-${turnNumber + 1}`
     );
+
+    const fallbackFeedback = isEventCard
+      ? cardMatched
+        ? '顺着现场动静接上了。'
+        : '敷衍交卷，骰子扣四点。'
+      : finalCardIntegrated
+      ? '带词算稳，准予通过。'
+      : `没带「${conditionCard.prompt ?? ''}」，扣四点。`;
 
     return {
       status: 200,
@@ -281,14 +362,13 @@ D20 最终点数：${safeRoll} / 20（判定等级：${tierLabel}；分档：18-
         tier,
         tierLabel,
         cardIntegrated: finalCardIntegrated,
-        cardFeedback:
-          parsed.cardFeedback ||
-          (finalCardIntegrated
-            ? '条件卡融入自然，主持人准予放行。'
-            : `敷衍跑题未触发「${conditionCard.prompt ?? ''}」，已强制扣除 4 点判定惩罚！`),
+        cardFeedback: sanitizeHostFeedback(
+          parsed.cardFeedback || '',
+          fallbackFeedback
+        ),
         gmContinuation:
           parsed.gmContinuation ||
-          '空气短暂凝滞了一瞬，命运的天平咔哒一声歪向了意料之外的方向。',
+          '动静落定，屋里安静了两秒，桌角那点细微异动刚好落进下一位眼里。',
         criticalTwist:
           tier === 'crit_fail' && parsed.criticalTwist
             ? parsed.criticalTwist
@@ -301,7 +381,7 @@ D20 最终点数：${safeRoll} / 20（判定等级：${tierLabel}；分档：18-
   } catch (err: unknown) {
     return {
       status: 500,
-      body: { error: formatLlmError(err, 'AI 主持判定失败，请稍后重试。') },
+      body: { error: formatLlmError(err, '结算引擎请求失败，请稍后重试。') },
     };
   }
 }
@@ -350,7 +430,7 @@ export async function handleAiConditionCard(
 
     const parsed = await generateOpenAICompatJson<Record<string, unknown>>({
       systemPrompt:
-        '你是中文轻跑团接龙的灵感词卡策划师。你必须完全根据当前故事的开头与最新剧情，量身生成高度契合其世界观、时代背景与画风的条件卡（绝不塞入出戏的无关时代道具）。必须严格只输出合法 JSON 对象。',
+        '你是克制精准的中文故事词卡生成器。你完全贴合当前故事画风：生成 keyword 时必须只给 2~5 个字的具体名词或短语（绝不写长句或修饰定语）；生成 event 时给一句 14~28 字的自然环境变动，并附 1 个 2~4 字可选核心词。严格只输出合法 JSON 对象。',
       userPrompt: `${contextText}
 
 ---
@@ -361,22 +441,24 @@ ${
     : ''
 }
 
-请为下一回合生成 1 张极富创意、完全贴合当前故事画风的新条件卡（类型请选择：${
-        preferType === 'event' ? 'event（突发环境事件）' : 'keyword（必含关键词卡）'
+请为下一回合生成 1 张贴合当前画风的新条件卡（类型：${
+        preferType === 'event' ? 'event（突发环境事件背景）' : 'keyword（必含关键词 Assert）'
       }）。
 严格输出合法 JSON 对象：
 {
   "type": "${preferType}",
   "prompt": "${
     preferType === 'event'
-      ? '16-34字贴合当前场景的突发环境事件或变故'
-      : '4-10字贴合当前世界观的具体物件、角色或概念关键词'
+      ? '14-28字贴合当前场景的自然环境变化（不强行玄幻）'
+      : '严格2-5字的具体物件/动作/短语（如：外卖单、旧硬币、裂屏手机、说漏嘴，绝不写整句或带数量修饰语）'
   }",
-  "hint": "15-28字简短有趣的灵感引导",
-  "matchTokens": ["2到4个用于检测玩家是否融入该词卡的核心关键词"]
+  "hint": "10-20字简短提示",
+  "matchTokens": ["${
+    preferType === 'event' ? '1个2-4字可选核心词' : '1到2个2-4字匹配词'
+  }"]
 }`,
-      temperature: 0.95,
-      maxTokens: 450,
+      temperature: 0.9,
+      maxTokens: 350,
     });
 
     const card = normalizeAiGeneratedCard(parsed, `dyn-${Date.now()}`);
@@ -480,35 +562,42 @@ export async function handleAiTeammateTurn(
       personaPrompt?: string;
     };
     const conditionCard = (payload.conditionCard ?? {}) as {
+      type?: string;
       label?: string;
       prompt?: string;
     };
+    const isEventCard = conditionCard.type === 'event';
 
     const contextText = formatHistoryContext(title, prologue, recentTurns);
 
+    const cardRule = isEventCard
+      ? `【当前场景环境提示（仅作背景，严禁复读原文）】${conditionCard.prompt ?? ''}\n注意：这只是周围发生的事，绝对不要一字不差照抄或复读上面这句话！像正常人一样顺口接个反应或吐槽就行。`
+      : `【本回合必含关键词】「${conditionCard.prompt ?? ''}」\n请在台词或动作里随口带出这个词，别显得刻意。`;
+
     const rolePrompt =
       mode === 'stand_in'
-        ? `现在玩家「${participant.name ?? '队友'}」暂时卡壳或掉线，请你作为【AI 续写补位助手】，完全顺着当前故事的世界观、时代背景与叙事口吻，替 TA 写一段 60-110 字的接龙行动，把故事稳稳接下去，并且一定要自然融入本回合条件卡。不要提前写出掷骰结果。`
-        : `现在轮到你作为客串 AI 队友「${participant.name ?? '队友'}${
+        ? `现在成员「${participant.name ?? '队友'}」暂时没空，请你替 TA 随手接一棒。写得像微信群或工位里正常真人在接龙：口语化、有包袱、简短自然，严格控制在 30~70 字以内。不要替系统写出最终成败。`
+        : `现在轮到你作为「${participant.name ?? '队友'}${
             participant.personaTitle ? `（${participant.personaTitle}）` : ''
           }」接龙。
-人物性格设定：${participant.personaPrompt || participant.personaTitle || '性格鲜明、反应机敏的接龙队友'}
-请完全顺应当前故事的世界观与时代背景，同时鲜明展现你的性格特点，写一段 65-120 字的接龙行动与对话，推动剧情或活跃气氛，并且自然融入本回合条件卡。只写角色“做了什么、说了什么”，不要越权替 GM 写出最终掷骰结果。`;
+性格设定：${participant.personaPrompt || participant.personaTitle || '嘴快有梗的正常人类'}
+写得像真人玩家在接龙：口语化、自然、带点人设特色或冷幽默包袱，严格控制在 30~70 字以内。只写角色随口说的话或做的动作，不要替系统写出最终结果。`;
 
     const parsed = await generateOpenAICompatJson<{ actionText?: string }>({
       systemPrompt:
-        '你是中文轻跑团小说接龙的活跃创作者。你没有固定题材预设，会自动根据房主开头和上下文精准适配故事的真实世界观、时代用词与行文风格。文笔灵动鲜活、不油腻、不写套话，只描写角色行动与台词，留待 GM 掷骰裁决。严格只输出合法 JSON 对象。',
+        '你是和朋友一起摸鱼接龙的真实人类玩家，绝不是爱写小作文的 AI。你的文风口语、自然、简短（30~70字）、有生活感和冷幽默包袱。严禁油腻尬演和烂俗网文动作（绝对禁止“猛虎落地势”“一个滑铲”“嘴角勾起”“眼神骤然一冷”“深吸一口气”“空气瞬间凝固”），严禁照抄复读环境事件原文，也不强行拐进玄幻套路。严格只输出合法 JSON 对象。',
       userPrompt: `${contextText}
 
 ---
 ${STYLE_ADAPTATION_RULE}
-【本回合条件卡（${conditionCard.label ?? '条件卡'}）】：「${conditionCard.prompt ?? ''}」
+${cardRule}
 ${rolePrompt}
 
 严格输出 JSON：
 {
-  "actionText": "角色本回合行动与台词文本"
+  "actionText": "30-70字自然口语化的行动与台词"
 }`,
+      maxTokens: 260,
     });
 
     return {
@@ -520,7 +609,7 @@ ${rolePrompt}
   } catch (err: unknown) {
     return {
       status: 500,
-      body: { error: formatLlmError(err, 'AI 续写生成失败，请稍后重试。') },
+      body: { error: formatLlmError(err, 'Auto-Complete 生成失败，请稍后重试。') },
     };
   }
 }

@@ -6,11 +6,13 @@ import {
   countCharacters,
   drawConditionCard,
   validateConditionCard,
+  checkEnvEventBonus,
   getNextTurnIndex,
   removeParticipantFromQueue,
   computeSessionStats,
   exportNovelText,
 } from './engine';
+import { UNIVERSAL_CONDITION_CARD_DECK } from '../data/presets';
 import type { ConditionCard, Participant, StorySession } from '../types/story';
 
 test('classifyRoll categorizes all 4 D20 bands accurately (1-5, 6-10, 11-17, 18-20)', () => {
@@ -48,33 +50,50 @@ test('drawConditionCard avoids repeats until deck is exhausted', () => {
   assert.deepEqual(third.nextUsedIds, ['c1']);
 });
 
-test('validateConditionCard strictly rejects gibberish and unrelated inputs', () => {
+test('validateConditionCard strictly enforces keyword cards and never penalizes non-gibberish EnvEvent turns', () => {
   const keywordCard: ConditionCard = {
     id: 'k1',
     type: 'keyword',
     label: '必含关键词卡',
-    prompt: '一盘凉透的炒饭',
+    prompt: '生锈铁锁',
     hint: '',
-    matchTokens: ['凉透的炒饭', '炒饭'],
+    matchTokens: ['生锈铁锁', '铁锁'],
   };
   assert.equal(validateConditionCard('111', keywordCard), false);
   assert.equal(validateConditionCard('啊啊啊', keywordCard), false);
   assert.equal(validateConditionCard('我默默转身走出大门。', keywordCard), false);
-  assert.equal(validateConditionCard('我端起桌上一盘凉透的炒饭砸了过去。', keywordCard), true);
-  assert.equal(validateConditionCard('我把那盘凉透的炒饭推给了红伞。', keywordCard), true);
-  assert.equal(validateConditionCard('我抄起柜台上的炒饭当谈判筹码。', keywordCard), true);
+  assert.equal(validateConditionCard('我抡起门上那把生锈铁锁砸了过去。', keywordCard), true);
+  assert.equal(validateConditionCard('他随手把铁锁塞进兜里。', keywordCard), true);
 
   const eventCard: ConditionCard = {
     id: 'e1',
     type: 'event',
-    label: '突发环境事件卡',
+    label: '突发环境事件',
     prompt: '全场灯光突然熄灭三秒，再亮起时多出了一把陌生的红伞',
     hint: '',
-    matchTokens: ['红伞', '熄灭', '停电', '灯光', '红雨伞'],
+    matchTokens: ['红伞'],
   };
+  // Gibberish still fails
   assert.equal(validateConditionCard('111', eventCard), false);
-  assert.equal(validateConditionCard('我继续喝水什么都没看见。', eventCard), false);
-  assert.equal(validateConditionCard('灯光熄灭的瞬间我抓起扫帚，再睁眼盯着门口那把红伞。', eventCard), true);
+  assert.equal(validateConditionCard('aaa', eventCard), false);
+  // Normal prose passes EnvEvent without requiring exact verbatim sentence repetition
+  assert.equal(validateConditionCard('我继续喝水假装什么都没发生。', eventCard), true);
+  assert.equal(checkEnvEventBonus('我继续喝水假装什么都没发生。', eventCard), false);
+  // Optional bonus token detected cleanly
+  assert.equal(validateConditionCard('我顺手把门口那把红伞踢到墙角。', eventCard), true);
+  assert.equal(checkEnvEventBonus('我顺手把门口那把红伞踢到墙角。', eventCard), true);
+});
+
+test('all universal keyword Assert cards are strictly 2-5 characters without sentence punctuation', () => {
+  const kwCards = UNIVERSAL_CONDITION_CARD_DECK.filter((c) => c.type === 'keyword');
+  assert.ok(kwCards.length >= 8);
+  for (const card of kwCards) {
+    assert.ok(
+      card.prompt.length >= 2 && card.prompt.length <= 5,
+      `Keyword "${card.prompt}" should be 2-5 chars`
+    );
+    assert.equal(/[，。！？、；：]/.test(card.prompt), false);
+  }
 });
 
 test('countCharacters excludes whitespace and counts Chinese & Latin chars', () => {
