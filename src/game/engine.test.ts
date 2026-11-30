@@ -1,0 +1,168 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  classifyRoll,
+  rollD20,
+  countCharacters,
+  drawConditionCard,
+  validateConditionCard,
+  getNextTurnIndex,
+  removeParticipantFromQueue,
+  computeSessionStats,
+  exportNovelText,
+} from './engine';
+import type { ConditionCard, Participant, StorySession } from '../types/story';
+
+test('classifyRoll categorizes all 4 D20 bands accurately (1-5, 6-10, 11-17, 18-20)', () => {
+  assert.equal(classifyRoll(1).tier, 'crit_fail');
+  assert.equal(classifyRoll(5).tier, 'crit_fail');
+  assert.equal(classifyRoll(6).tier, 'partial');
+  assert.equal(classifyRoll(10).tier, 'partial');
+  assert.equal(classifyRoll(11).tier, 'success');
+  assert.equal(classifyRoll(17).tier, 'success');
+  assert.equal(classifyRoll(18).tier, 'crit_success');
+  assert.equal(classifyRoll(20).tier, 'crit_success');
+});
+
+test('rollD20 bounds output strictly within 1..20', () => {
+  assert.equal(rollD20(() => 0), 1);
+  assert.equal(rollD20(() => 0.9999), 20);
+  assert.equal(rollD20(() => 0.5), 11);
+});
+
+test('drawConditionCard avoids repeats until deck is exhausted', () => {
+  const deck: ConditionCard[] = [
+    { id: 'c1', type: 'keyword', label: '必含关键词卡', prompt: '炒饭', hint: '' },
+    { id: 'c2', type: 'event', label: '突发环境事件卡', prompt: '停电三秒', hint: '' },
+  ];
+  const first = drawConditionCard(deck, [], () => 0);
+  assert.equal(first.card.id, 'c1');
+  assert.deepEqual(first.nextUsedIds, ['c1']);
+
+  const second = drawConditionCard(deck, first.nextUsedIds, () => 0);
+  assert.equal(second.card.id, 'c2');
+  assert.deepEqual(second.nextUsedIds, ['c1', 'c2']);
+
+  const third = drawConditionCard(deck, second.nextUsedIds, () => 0);
+  assert.equal(third.card.id, 'c1');
+  assert.deepEqual(third.nextUsedIds, ['c1']);
+});
+
+test('validateConditionCard strictly rejects gibberish and unrelated inputs', () => {
+  const keywordCard: ConditionCard = {
+    id: 'k1',
+    type: 'keyword',
+    label: '必含关键词卡',
+    prompt: '一盘凉透的炒饭',
+    hint: '',
+    matchTokens: ['凉透的炒饭', '炒饭'],
+  };
+  assert.equal(validateConditionCard('111', keywordCard), false);
+  assert.equal(validateConditionCard('啊啊啊', keywordCard), false);
+  assert.equal(validateConditionCard('我默默转身走出大门。', keywordCard), false);
+  assert.equal(validateConditionCard('我端起桌上一盘凉透的炒饭砸了过去。', keywordCard), true);
+  assert.equal(validateConditionCard('我把那盘凉透的炒饭推给了红伞。', keywordCard), true);
+  assert.equal(validateConditionCard('我抄起柜台上的炒饭当谈判筹码。', keywordCard), true);
+
+  const eventCard: ConditionCard = {
+    id: 'e1',
+    type: 'event',
+    label: '突发环境事件卡',
+    prompt: '全场灯光突然熄灭三秒，再亮起时多出了一把陌生的红伞',
+    hint: '',
+    matchTokens: ['红伞', '熄灭', '停电', '灯光', '红雨伞'],
+  };
+  assert.equal(validateConditionCard('111', eventCard), false);
+  assert.equal(validateConditionCard('我继续喝水什么都没看见。', eventCard), false);
+  assert.equal(validateConditionCard('灯光熄灭的瞬间我抓起扫帚，再睁眼盯着门口那把红伞。', eventCard), true);
+});
+
+test('countCharacters excludes whitespace and counts Chinese & Latin chars', () => {
+  assert.equal(countCharacters('我 推开门，\n走了进去。'), 10);
+});
+
+test('getNextTurnIndex wraps cleanly around participant queue', () => {
+  const roster: Participant[] = [
+    { id: 'p1', name: '房主', kind: 'human', isHost: true, personaTitle: '主笔', styleTag: '房主', accentHex: '#E53E3E' },
+    { id: 'p2', name: '阿哲', kind: 'ai', personaTitle: '毒舌吐槽役', styleTag: 'AI', accentHex: '#10B981' },
+  ];
+  assert.equal(getNextTurnIndex(roster, 0), 1);
+  assert.equal(getNextTurnIndex(roster, 1), 0);
+});
+
+test('removeParticipantFromQueue protects host and adjusts currentTurnIndex', () => {
+  const roster: Participant[] = [
+    { id: 'host', name: '我', kind: 'human', isHost: true, personaTitle: '房主', styleTag: '房主', accentHex: '#E53E3E' },
+    { id: 'u2', name: '林晚', kind: 'human', personaTitle: '好友', styleTag: '玩家', accentHex: '#3B82F6' },
+    { id: 'ai1', name: '阿哲', kind: 'ai', personaTitle: '毒舌', styleTag: 'AI', accentHex: '#10B981' },
+  ];
+  const hostAttempt = removeParticipantFromQueue(roster, 0, 'host');
+  assert.equal(hostAttempt.removed, false);
+
+  const removeMiddle = removeParticipantFromQueue(roster, 2, 'u2');
+  assert.equal(removeMiddle.removed, true);
+  assert.equal(removeMiddle.participants.length, 2);
+  assert.equal(removeMiddle.currentTurnIndex, 1);
+});
+
+test('computeSessionStats and exportNovelText produce accurate totals and formats', () => {
+  const card: ConditionCard = {
+    id: 'c1',
+    type: 'keyword',
+    label: '必含关键词卡',
+    prompt: '红伞',
+    hint: '',
+  };
+  const session: StorySession = {
+    roomCode: 'AB12CD',
+    title: '雨夜便利店',
+    genreId: 'urban',
+    genreName: '都市怪谈',
+    toneGuide: '冷幽默都市怪谈',
+    prologue: '午夜十二点，便利店的自动门自己滑开了。',
+    participants: [
+      { id: 'host', name: '我', kind: 'human', isHost: true, personaTitle: '房主', styleTag: '房主', accentHex: '#E53E3E' },
+    ],
+    currentTurnIndex: 0,
+    activeViewerId: 'host',
+    isTurnLocked: false,
+    lockedById: null,
+    activeCard: card,
+    usedCardIds: ['c1'],
+    turns: [
+      {
+        id: 't1',
+        turnNumber: 1,
+        authorId: 'host',
+        authorName: '我',
+        authorKind: 'human',
+        authorPersona: '房主',
+        conditionCard: card,
+        playerText: '我抄起门边的红伞挡在胸前。',
+        gmOutcome: {
+          roll: 3,
+          tier: 'crit_fail',
+          tierLabel: '大失败',
+          cardIntegrated: true,
+          cardFeedback: '自然融入了红伞。',
+          gmContinuation: '红伞刚撑开，伞骨竟然啪地断成两截。',
+          criticalTwist: '伞里掉出一张写着“本月房租未缴”的催款单，鬼影当场替你尴尬。',
+        },
+        createdAt: '2026-11-27T00:00:00.000Z',
+      },
+    ],
+    endingSuggested: { active: false, reason: '', dismissed: false },
+    finale: null,
+  };
+
+  const stats = computeSessionStats(session.prologue, session.turns);
+  assert.equal(stats.turnCount, 1);
+  assert.equal(stats.averageRoll, 3);
+  assert.equal(stats.critFailCount, 1);
+  assert.ok(stats.totalWords > 40);
+
+  const pureNovel = exportNovelText(session, false);
+  const fullLog = exportNovelText(session, true);
+  assert.equal(pureNovel.includes('AI 主持判定'), false);
+  assert.equal(fullLog.includes('AI 主持判定：D20 = 3'), true);
+});

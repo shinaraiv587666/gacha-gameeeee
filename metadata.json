@@ -1,0 +1,6 @@
+{
+  "name": "骰笔奇谭",
+  "description": "高自由度 AI 轻跑团小说接龙，融合柔性锁坑接力、条件卡空投、D20 跑团判定反转与离谱结案颁奖礼。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
