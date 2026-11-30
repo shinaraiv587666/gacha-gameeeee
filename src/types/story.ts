@@ -140,14 +140,6 @@ export interface PendingResolution {
   wasPolished: boolean;
   conditionCard: ConditionCard;
   playerText: string;
-  phase:
-    | 'generating'
-    | 'evaluating'
-    | 'comment'
-    | 'expansion'
-    | 'rolling'
-    | 'dice_locked'
-    | 'twist';
-  displayRoll: number;
+  phase: 'generating' | 'evaluating' | 'comment' | 'expansion';
   gmOutcome?: DiceRollOutcome;
 }

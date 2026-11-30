@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Check,
   ChevronDown,
   ChevronUp,
   Lock,
@@ -15,22 +14,14 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
-import {
-  checkEnvEventBonus,
-  countCharacters,
-  validateConditionCard,
-} from '../game/engine';
+import { countCharacters } from '../game/engine';
 import type {
-  DiceRollOutcome,
   Participant,
   PendingResolution,
   StorySession,
 } from '../types/story';
-import {
-  formatLogcatRollBadge,
-  formatParticipantFilename,
-} from '../utils/ideFormat';
-import { playCardFlip, playCardLightUp } from '../utils/sound';
+import { formatParticipantFilename } from '../utils/ideFormat';
+import { playCardFlip } from '../utils/sound';
 
 interface PlayStageProps {
   session: StorySession;
@@ -92,100 +83,6 @@ function GutterColumn({
   );
 }
 
-function LogcatDiceStrip({
-  roll,
-  tier,
-  cardType,
-  cardIntegrated,
-  isRolling,
-}: {
-  roll: number;
-  tier?: DiceRollOutcome['tier'];
-  cardType?: 'keyword' | 'event';
-  cardIntegrated?: boolean;
-  isRolling?: boolean;
-}) {
-  const formatted = !isRolling && tier ? formatLogcatRollBadge(roll, tier) : null;
-  const isCritSuccess = !isRolling && tier === 'crit_success';
-  const isSuccess = !isRolling && tier === 'success';
-  const isPartial = !isRolling && tier === 'partial';
-  const isCritFail = !isRolling && tier === 'crit_fail';
-  const isEvent = cardType === 'event';
-
-  const stripClasses = isRolling
-    ? 'bg-[#26282E] border-[#393B40] text-[#9DA0A8]'
-    : isCritSuccess
-    ? 'bg-[#213125] border-[#6AAB73]/45 text-[#6AAB73]'
-    : isSuccess
-    ? 'bg-[#26282E] border-[#393B40] text-[#6AAB73]'
-    : isPartial
-    ? 'bg-[#362E1F] border-[#E0AF68]/45 text-[#E0AF68]'
-    : 'bg-[#3B2125] border-[#F75464]/60 text-[#F75464]';
-
-  return (
-    <div
-      data-testid="fate-strip"
-      className={`inline-flex flex-wrap items-center gap-2 px-2.5 py-1 rounded border font-mono text-[11.5px] tabular-nums ${stripClasses}`}
-    >
-      <span className="font-semibold">
-        {isRolling
-          ? `I/DiceEngine [${String(roll).padStart(2, '0')}/20 RUNNING...]`
-          : formatted?.line}
-      </span>
-
-      {!isRolling && typeof cardIntegrated === 'boolean' && (
-        <>
-          <span className="opacity-35">|</span>
-          {isEvent ? (
-            cardIntegrated ? (
-              <span
-                data-testid="card-status-matched"
-                className="inline-flex items-center gap-1 text-[#868A91]"
-              >
-                <Check className="w-3 h-3 text-[#6AAB73]" />
-                ENV_CTX
-              </span>
-            ) : (
-              <span
-                data-testid="card-status-missed"
-                className="inline-flex items-center gap-1 text-[#F75464] font-semibold"
-              >
-                <X className="w-3 h-3" />
-                INVALID_INPUT (-4)
-              </span>
-            )
-          ) : cardIntegrated ? (
-            <span
-              data-testid="card-status-matched"
-              className="inline-flex items-center gap-1 text-[#6AAB73]"
-            >
-              <Check className="w-3 h-3" />
-              ASSERT_PASS
-            </span>
-          ) : (
-            <span
-              data-testid="card-status-missed"
-              className="inline-flex items-center gap-1 text-[#F75464] font-semibold"
-            >
-              <X className="w-3 h-3" />
-              ASSERT_FAIL (-4)
-            </span>
-          )}
-        </>
-      )}
-
-      {isCritFail && (
-        <span
-          data-testid="crit-fail-badge"
-          className="px-1.5 py-0.5 rounded bg-[#F75464]/15 border border-[#F75464]/50 text-[10px] font-bold tracking-wide text-[#F75464]"
-        >
-          P0 CRASH
-        </span>
-      )}
-    </div>
-  );
-}
-
 export function PlayStage({
   session,
   soundEnabled,
@@ -215,7 +112,6 @@ export function PlayStage({
 
   const storyEndRef = useRef<HTMLDivElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
-  const prevCardMatchedRef = useRef<boolean>(false);
   const prevCardIdRef = useRef<string>(session.activeCard.id);
 
   const currentWriter: Participant | undefined =
@@ -229,19 +125,7 @@ export function PlayStage({
     (p) => p.id === session.lockedById
   );
 
-  const isActiveEventCard = session.activeCard.type === 'event';
-  const liveCardMatched = !isActiveEventCard
-    ? validateConditionCard(draft, session.activeCard)
-    : checkEnvEventBonus(draft, session.activeCard);
   const draftChars = countCharacters(draft);
-
-  // Subtle audio cues ONLY if user explicitly unmuted
-  useEffect(() => {
-    if (liveCardMatched && !prevCardMatchedRef.current && draft.trim().length > 0) {
-      playCardLightUp(soundEnabled);
-    }
-    prevCardMatchedRef.current = liveCardMatched;
-  }, [liveCardMatched, draft, soundEnabled]);
 
   useEffect(() => {
     if (prevCardIdRef.current !== session.activeCard.id) {
@@ -313,13 +197,9 @@ export function PlayStage({
 
   const turnLineRanges = session.turns.map((turn) => {
     const start = runningLine;
+    const expText = turn.gmOutcome.expansion || turn.gmOutcome.gmContinuation;
     const count =
-      estimateLineCount(turn.playerText) +
-      estimateLineCount(turn.gmOutcome.gmContinuation) +
-      (turn.gmOutcome.criticalTwist
-        ? estimateLineCount(turn.gmOutcome.criticalTwist) + 1
-        : 0) +
-      3;
+      estimateLineCount(turn.playerText) + estimateLineCount(expText) + 2;
     runningLine += count;
     return { start, count };
   });
@@ -397,17 +277,12 @@ export function PlayStage({
               authorIdx >= 0 ? authorIdx : idx
             );
             const isAi = turn.authorKind === 'ai' || turn.isAiStandIn;
-            const isEventCard = turn.conditionCard.type === 'event';
             const range = turnLineRanges[idx];
             const timeStr = formatTimeShort(turn.createdAt);
             const gmComment =
               turn.gmOutcome.comment || turn.gmOutcome.cardFeedback;
             const gmExpansion =
               turn.gmOutcome.expansion || turn.gmOutcome.gmContinuation;
-            const gmTwist =
-              turn.gmOutcome.tier === 'crit_fail'
-                ? (turn.gmOutcome.twist || turn.gmOutcome.criticalTwist || '').trim()
-                : '';
 
             return (
               <article
@@ -418,7 +293,7 @@ export function PlayStage({
                 <GutterColumn startLine={range.start} lineCount={range.count} />
 
                 <div className="flex-1 min-w-0 px-4 sm:px-6 py-3.5 space-y-3">
-                  {/* Player / AI Teammate Paragraph */}
+                  {/* Layer 1: Player / AI Teammate Original Paragraph */}
                   <div className="space-y-1.5">
                     <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-[#7A7E85]">
                       <span className="text-[#868A91]">
@@ -442,11 +317,6 @@ export function PlayStage({
                       {turn.wasPolished && (
                         <span className="text-[#C77DBB]">@Polished</span>
                       )}
-                      {!isEventCard && (
-                        <span className="ml-auto text-[#6F737A]">
-                          Assert: 「{turn.conditionCard.prompt}」
-                        </span>
-                      )}
                     </div>
 
                     <div
@@ -460,7 +330,7 @@ export function PlayStage({
                     </div>
                   </div>
 
-                  {/* Layer 1 & Layer 2: @RuntimeEngine Comment -> Baimiao Expansion */}
+                  {/* Layer 2: @RuntimeEngine Comment + Baimiao Cutaway Close-Up */}
                   <div
                     data-testid="turn-gm-block"
                     className="pl-3.5 border-l-2 border-[#7A7E85]/60 space-y-1.5"
@@ -481,43 +351,18 @@ export function PlayStage({
                       {gmExpansion}
                     </p>
                   </div>
-
-                  {/* Layer 3: Compact Logcat D20 Resolution Strip */}
-                  <div className="pt-0.5">
-                    <LogcatDiceStrip
-                      roll={turn.gmOutcome.roll}
-                      tier={turn.gmOutcome.tier}
-                      cardType={turn.conditionCard.type}
-                      cardIntegrated={turn.gmOutcome.cardIntegrated}
-                    />
-                  </div>
-
-                  {/* Layer 4 (Conditional): Only on Crit-Fail (1~5), Sudden Event / Plot Twist */}
-                  {gmTwist && (
-                    <div
-                      data-testid="crit-fail-twist-card"
-                      className="rounded bg-[#2C1E21] border border-[#F75464]/55 border-l-4 border-l-[#F75464] px-3.5 py-2.5 space-y-1.5"
-                    >
-                      <div className="font-mono text-[11px] font-semibold text-[#F75464]">
-                        E/FATAL EXCEPTION: Plot Twist (Roll {turn.gmOutcome.roll}/20)
-                      </div>
-                      <p className="text-[14.5px] leading-[1.85] text-[#F2D5D8] whitespace-pre-wrap">
-                        {gmTwist}
-                      </p>
-                    </div>
-                  )}
                 </div>
               </article>
             );
           })}
 
-          {/* Pending Resolution Stream Block (Staged: Comment -> Expansion -> Dice -> Twist) */}
+          {/* Pending Resolution Stream Block (Clean 2-Layer Reveal: Comment -> Expansion) */}
           {pendingResolution && (
             <div
               data-testid="pending-resolution-card"
               className="flex border-b border-[#393B40]/50 bg-[#23252A]/50 animate-ide-fade"
             >
-              <GutterColumn startLine={pendingStartLine} lineCount={5} />
+              <GutterColumn startLine={pendingStartLine} lineCount={4} />
               <div className="flex-1 min-w-0 px-4 sm:px-6 py-3.5 space-y-3">
                 {pendingResolution.phase === 'generating' ? (
                   <div className="font-mono text-xs text-[#6AAB73] flex items-center gap-2">
@@ -529,24 +374,13 @@ export function PlayStage({
                   </div>
                 ) : (
                   (() => {
-                    const phaseOrder = [
-                      'evaluating',
-                      'comment',
-                      'expansion',
-                      'rolling',
-                      'dice_locked',
-                      'twist',
-                    ];
+                    const phaseOrder = ['evaluating', 'comment', 'expansion'];
                     const stageIdx = phaseOrder.indexOf(pendingResolution.phase);
                     const outcome = pendingResolution.gmOutcome;
                     const pendingComment =
                       outcome?.comment || outcome?.cardFeedback || '';
                     const pendingExpansion =
                       outcome?.expansion || outcome?.gmContinuation || '';
-                    const pendingTwist =
-                      outcome?.tier === 'crit_fail'
-                        ? (outcome.twist || outcome.criticalTwist || '').trim()
-                        : '';
 
                     return (
                       <>
@@ -567,7 +401,7 @@ export function PlayStage({
                         {pendingResolution.phase === 'evaluating' && (
                           <div className="font-mono text-[11.5px] text-[#868A91] flex items-center gap-2">
                             <span className="w-1.5 h-1.5 rounded-full bg-[#B3AE60] animate-pulse" />
-                            <span>@RuntimeEngine 正在评判并扩写画面…</span>
+                            <span>@RuntimeEngine 正在生成短评与白描补镜…</span>
                           </div>
                         )}
 
@@ -585,32 +419,6 @@ export function PlayStage({
                                 {pendingExpansion}
                               </p>
                             )}
-                          </div>
-                        )}
-
-                        {stageIdx >= 3 && (
-                          <div className="pt-0.5 animate-ide-fade">
-                            <LogcatDiceStrip
-                              roll={pendingResolution.displayRoll}
-                              tier={outcome?.tier}
-                              cardType={pendingResolution.conditionCard.type}
-                              cardIntegrated={outcome?.cardIntegrated}
-                              isRolling={pendingResolution.phase === 'rolling'}
-                            />
-                          </div>
-                        )}
-
-                        {stageIdx >= 5 && pendingTwist && (
-                          <div
-                            data-testid="crit-fail-twist-card"
-                            className="rounded bg-[#2C1E21] border border-[#F75464]/55 border-l-4 border-l-[#F75464] px-3.5 py-2.5 space-y-1.5 animate-ide-fade"
-                          >
-                            <div className="font-mono text-[11px] font-semibold text-[#F75464]">
-                              E/FATAL EXCEPTION: Plot Twist (Roll {outcome?.roll}/20)
-                            </div>
-                            <p className="text-[14.5px] leading-[1.85] text-[#F2D5D8] whitespace-pre-wrap">
-                              {pendingTwist}
-                            </p>
                           </div>
                         )}
                       </>
@@ -668,53 +476,18 @@ export function PlayStage({
 
             <span className="text-[#4E5157] font-mono">|</span>
 
-            {/* Current Turn & Condition Assert / EnvEvent */}
+            {/* Optional Inspiration Hint (Zero validation, zero penalty) */}
             <div
               data-testid="active-condition-card"
-              className="flex flex-wrap items-center gap-2 min-w-0 font-mono text-[11.5px]"
+              className="flex flex-wrap items-center gap-1.5 min-w-0 font-mono text-[11.5px]"
             >
-              {session.activeCard.type === 'keyword' ? (
-                <>
-                  <span className="text-[#E0AF68]">
-                    TODO [Assert]: 必须包含「{session.activeCard.prompt}」
-                  </span>
-                  {liveCardMatched ? (
-                    <span
-                      data-testid="live-assert-passed"
-                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#213125] border border-[#6AAB73]/45 text-[#6AAB73] font-semibold text-[10.5px]"
-                    >
-                      <Check className="w-3 h-3" />
-                      PASSED
-                    </span>
-                  ) : (
-                    <span className="text-[10.5px] text-[#7A7E85]">
-                      (待命中)
-                    </span>
-                  )}
-                </>
-              ) : (
-                <>
-                  <span className="text-[#E0AF68]">
-                    W/EnvEvent: {session.activeCard.prompt}
-                  </span>
-                  {liveCardMatched ? (
-                    <span
-                      data-testid="live-env-bonus"
-                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#213125] border border-[#6AAB73]/45 text-[#6AAB73] font-semibold text-[10.5px]"
-                    >
-                      <Check className="w-3 h-3" />
-                      BONUS
-                    </span>
-                  ) : (
-                    <span
-                      data-testid="env-event-bg-hint"
-                      className="text-[10.5px] text-[#7A7E85]"
-                    >
-                      (背景提示 · 无需精确匹配)
-                    </span>
-                  )}
-                </>
-              )}
+              <span className="text-[#868A91]">// Hint: 可选灵感词</span>
+              <span className="text-[#E0AF68] font-semibold">
+                「{session.activeCard.prompt}」
+              </span>
+              <span className="text-[10.5px] text-[#6F737A] font-sans">
+                (随缘选用，无校验)
+              </span>
             </div>
           </div>
 
@@ -724,13 +497,13 @@ export function PlayStage({
               data-testid="redraw-card-btn"
               disabled={isResolving || isRedrawingCard}
               onClick={onRedrawCard}
-              title="让 AI 结合最新上下文重抽一条 Assert 词卡"
+              title="换一个贴合当前场景的可选灵感词"
               className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#1E1F22] hover:bg-[#35373B] border border-[#393B40] text-[11px] font-mono text-[#BCBEC4] cursor-pointer disabled:opacity-45"
             >
               <RefreshCw
                 className={`w-3 h-3 ${isRedrawingCard ? 'animate-spin' : ''}`}
               />
-              <span>{isRedrawingCard ? '刷新中' : '重抽'}</span>
+              <span>{isRedrawingCard ? '刷新中' : '换词'}</span>
             </button>
 
             <button

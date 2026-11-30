@@ -18,52 +18,6 @@ export interface HandlerResult {
   body: Record<string, unknown>;
 }
 
-export function classifyRollServer(roll: number): {
-  tier: 'crit_fail' | 'partial' | 'success' | 'crit_success';
-  tierLabel: string;
-} {
-  if (roll <= 5) return { tier: 'crit_fail', tierLabel: '大失败' };
-  if (roll <= 10) return { tier: 'partial', tierLabel: '勉强过关' };
-  if (roll <= 17) return { tier: 'success', tierLabel: '成功' };
-  return { tier: 'crit_success', tierLabel: '大成功' };
-}
-
-export function isGibberishServer(text: string): boolean {
-  const normalized = text.trim();
-  const contentOnly = normalized.replace(/[\s\p{P}\p{S}]+/gu, '');
-  if (contentOnly.length < 2) return true;
-  if (/^\d+$/.test(contentOnly)) return true;
-  if (/^(.)\1+$/.test(contentOnly)) return true;
-  return false;
-}
-
-export function validateConditionCardServer(
-  text: string,
-  card?: { type?: string; prompt?: string; matchTokens?: string[] }
-): boolean {
-  if (!card || !card.prompt) return false;
-  if (isGibberishServer(text)) return false;
-
-  // Legacy EnvEvent cards are scene prompts only — never exact-sentence penalized
-  if (card.type === 'event') {
-    return true;
-  }
-
-  const normalized = text.trim();
-  if (normalized.includes(card.prompt)) return true;
-  const core = card.prompt.replace(/^[一两半][盘张本个把件块串条只枚份阵句]/, '');
-  if (core.length >= 2 && normalized.includes(core)) return true;
-  if (Array.isArray(card.matchTokens) && card.matchTokens.length > 0) {
-    return card.matchTokens.some(
-      (tok) =>
-        typeof tok === 'string' && tok.length >= 2 && normalized.includes(tok)
-    );
-  }
-  const afterDe = core.split('的').pop() ?? '';
-  if (afterDe.length >= 2 && normalized.includes(afterDe)) return true;
-  return false;
-}
-
 /**
  * Condenses an AI-produced keyword prompt to a strict 2-5 character concrete term.
  * Rejects full sentences so Assert cards never force awkward verbatim repetition.
@@ -160,21 +114,16 @@ export function normalizeAiGeneratedCard(
   const hint =
     typeof obj.hint === 'string' && obj.hint.trim().length > 0
       ? obj.hint.trim().slice(0, 50)
-      : type === 'keyword'
-      ? '自然带入这个词即可。'
-      : '场景背景提示，顺势接戏即可，无需复读原文。';
+      : '可选灵感提示，想用就用，不用完全不受影响。';
 
-  const dedupedTokens =
-    type === 'keyword'
-      ? Array.from(
-          new Set([finalPrompt, ...rawTokens.filter((t) => t.length <= 5)])
-        ).slice(0, 4)
-      : rawTokens.filter((t) => t.length >= 2 && t.length <= 4).slice(0, 1);
+  const dedupedTokens = Array.from(
+    new Set([finalPrompt, ...rawTokens.filter((t) => t.length <= 5)])
+  ).slice(0, 4);
 
   return {
     id: `ai-card-${seedSuffix}-${Math.random().toString(36).slice(2, 6)}`,
-    type,
-    label: type === 'keyword' ? '必含关键词卡' : '突发环境事件',
+    type: 'keyword',
+    label: '可选灵感词',
     prompt: finalPrompt,
     hint,
     matchTokens: dedupedTokens.length > 0 ? dedupedTokens : undefined,
@@ -247,7 +196,7 @@ export function isDuplicateKeyword(
 }
 
 /**
- * Normalizes a compact string ("旧硬币") OR legacy object into a strict 2-5 char keyword card.
+ * Normalizes a compact string ("旧硬币") OR legacy object into a strict 2-5 char inspiration word.
  */
 export function normalizeCompactKeywordCard(
   raw: unknown,
@@ -259,9 +208,9 @@ export function normalizeCompactKeywordCard(
     return {
       id: `ai-card-${seedSuffix}-${Math.random().toString(36).slice(2, 6)}`,
       type: 'keyword',
-      label: '必含关键词卡',
+      label: '可选灵感词',
       prompt: condensed,
-      hint: '自然带入这个词即可。',
+      hint: '可选灵感提示，想用就用，不用完全不受影响。',
       matchTokens: [condensed],
     };
   }
@@ -373,37 +322,15 @@ export async function handleGmResolve(
       matchTokens?: string[];
     };
     const turnNumber = Number(payload.turnNumber) || 1;
-    const strictCardMatched = payload.strictCardMatched;
 
     if (!playerText.trim()) {
       return {
         status: 400,
-        body: { error: '请先输入本回合的角色行动内容。' },
+        body: { error: '请先输入本回合的接龙内容。' },
       };
     }
 
-    // 1. Local card validation + D20 roll calculation BEFORE calling LLM
-    const isEventCard = conditionCard.type === 'event';
-    const isGibberish = isGibberishServer(playerText);
-    const serverCardMatched = validateConditionCardServer(
-      playerText,
-      conditionCard
-    );
-    const cardMatched = isEventCard
-      ? !isGibberish
-      : strictCardMatched === false
-      ? false
-      : serverCardMatched;
-
-    const rawRoll = Math.max(
-      1,
-      Math.min(20, Number(payload.roll) || Math.floor(Math.random() * 20) + 1)
-    );
-    const safeRoll = cardMatched ? rawRoll : Math.max(1, rawRoll - 4);
-    const { tier, tierLabel } = classifyRollServer(safeRoll);
-    const isCritFail = tier === 'crit_fail';
-
-    // 2. Refresh rolling summary ONLY when >10 turns and stride >= 6 (non-blocking fallback)
+    // 1. Refresh rolling summary ONLY when >10 turns and stride >= 6 (non-blocking fallback)
     const summaryState = await maybeRefreshRollingSummary({
       title,
       prologue,
@@ -412,7 +339,7 @@ export async function handleGmResolve(
       existingSummaryThroughTurn,
     });
 
-    // 3. Build denoised sliding-window context (prologue + rolling summary + last 8 turns)
+    // 2. Build denoised sliding-window context (prologue + rolling summary + last 8 turns)
     const contextText = buildDenoisedStoryContext({
       title,
       prologue,
@@ -424,10 +351,10 @@ export async function handleGmResolve(
     const inputLen = playerText.replace(/\s+/g, '').length;
     const expLenSpec =
       inputLen <= 12
-        ? '30~50字白描特写'
+        ? '25~45字白描补镜'
         : inputLen <= 30
-        ? '20~40字精炼特写'
-        : '仅1句15~35字画面特写，宁短勿水';
+        ? '20~40字白描补镜'
+        : '仅1句15~35字白描特写，宁短勿水';
 
     const recentUsedKeywords = collectRecentKeywords(
       recentTurns,
@@ -435,40 +362,31 @@ export async function handleGmResolve(
       8
     );
 
-    const twistSpec = isCritFail
-      ? `大失败(${safeRoll}/20)：twist写50~90字，紧贴当前画风与场景，用克制白描写出意外但合逻辑的突发事件或剧情急转弯并把锅留给下家，禁玄幻言情跳戏；expansion绝不提前剧透twist。`
-      : `常规(${safeRoll}/20)：twist必须为空字符串""。`;
-
-    // 4. Single lean POST /chat/completions call returning strictly 4 compact fields
+    // 3. Single lean POST /chat/completions call returning strictly 3 compact fields (maxTokens: 320)
     const { data: parsed, usage: mainUsage } =
       await generateOpenAICompatJsonWithUsage<{
         comment?: string;
         expansion?: string;
-        twist?: string;
         nextCard?: unknown;
         cardFeedback?: string;
         gmContinuation?: string;
-        criticalTwist?: string;
       }>({
         systemPrompt:
-          '你是@RuntimeEngine，严格贴合故事开篇画风，输出4字段JSON。铁律：1.comment<=15字，专门用冷幽默吐槽当下剧情走向或角色离谱操作，禁感叹号；彻底禁止提及词卡/关键词是否命中或漏词，严禁“光顾着…把…忘了”“连…都忘了”等套话；2.expansion紧接玩家原文连贯阅读，做“零复述·无缝特写补镜”：严禁复述、改写、同义替换玩家已写的任何动作/神态/台词，绝对禁止把玩家直接对话转述成间接引语（如严禁把喊话改写成“冲里头喊了一声”）；只用干净白描补同一瞬间玩家没写到的周边切镜（环境声响、空间静止或压迫感、光线落点、衣物或已有道具的细微状态、短暂沉默停顿），严禁推进剧情、编造新设定/线索/物品/角色/台词，禁华丽修辞、内心剖析、网文套话及生理剖析词(指腹/虎口/指节/喉结/锁骨/肌腱/腕骨/耳廓/瞳孔)；3.twist仅1~5点大失败时写50~90字合逻辑突发急转弯，6~20点必须为""；4.nextCard给1个2~5字贴合当前画风的新具体词，严禁与禁重列表重复或近义重合。只输出合法JSON。',
+          '你是@RuntimeEngine，严格贴合故事开篇画风，输出3字段JSON。铁律：1.comment<=15字，专门用冷幽默吐槽当下剧情走向或角色离谱操作，禁感叹号，严禁提及任何词卡或灵感词；2.expansion(15~45字)紧接玩家原文连贯阅读，做“零复述·无缝白描补镜”：严禁复述、改写或同义替换玩家已写的任何动作/神态/台词，绝对禁止把玩家直接对话转述成间接引语（如严禁把喊话改写成“冲里头喊了一声”）；只用干净克制的白描补充同一瞬间的环境声响、空间质感、光线落点、已有衣物道具的细微状态或短暂沉默停顿，绝不干涉或推动剧情方向，严禁编造新设定/线索/物品/角色/台词，禁华丽修辞、内心剖析、网文套话及生理剖析词(指腹/虎口/指节/喉结/锁骨/肌腱/腕骨/耳廓/瞳孔)；3.nextCard给1个2~5字贴合当前场景的新可选灵感词，严禁与禁重列表重复或近义重合。只输出合法JSON。',
         userPrompt: `${contextText}
 
 ---
 【本回合原文】${authorName}：${playerText}
-【补镜长度】${expLenSpec}（紧接原文之后，零复述、不转述台词）
-【判定】${twistSpec}${
+【补镜长度】${expLenSpec}（紧接原文之后，零复述、不转述台词、不推进剧情）${
           recentUsedKeywords.length > 0
             ? `\n【nextCard禁重(近8回合)】${recentUsedKeywords.join('、')}`
             : ''
         }
 
-仅输出4字段JSON：
-{"comment":"<=15字冷幽默吐槽剧情或操作","expansion":"${expLenSpec}","twist":${
-          isCritFail ? '"50~90字大失败突发反转"' : '""'
-        },"nextCard":"2~5字全新具体词"}`,
+仅输出3字段JSON：
+{"comment":"<=15字冷幽默吐槽剧情或操作","expansion":"${expLenSpec}","nextCard":"2~5字全新灵感词"}`,
         temperature: 0.8,
-        maxTokens: 550,
+        maxTokens: 320,
         reasoningEffort: 'low',
       });
 
@@ -484,35 +402,29 @@ export async function handleGmResolve(
         ? candidateNextCard
         : null;
 
-    const fallbackComment = isCritFail
-      ? '这一步踩进坑里了。'
-      : '这操作透着一股淡定。';
-
     const finalComment = sanitizeHostFeedback(
       parsed.comment || parsed.cardFeedback || '',
-      fallbackComment
+      '这步走得透着一股淡定。'
     );
 
     const rawExpansion = (parsed.expansion || parsed.gmContinuation || '').trim();
     const finalExpansion =
       rawExpansion || '空气安静了两秒，走廊尽头的灯管发出轻微电流声。';
 
-    const rawTwist = (parsed.twist || parsed.criticalTwist || '').trim();
-    const finalTwist = isCritFail && rawTwist ? rawTwist : '';
-
     return {
       status: 200,
       body: {
-        roll: safeRoll,
-        tier,
-        tierLabel,
-        cardIntegrated: cardMatched,
+        // Silent backward-compatible fields for existing Supabase JSONB schema (no SQL migration)
+        roll: 0,
+        tier: 'success',
+        tierLabel: '',
+        cardIntegrated: true,
         comment: finalComment,
         expansion: finalExpansion,
-        twist: finalTwist,
+        twist: '',
         cardFeedback: finalComment,
         gmContinuation: finalExpansion,
-        criticalTwist: finalTwist || undefined,
+        criticalTwist: '',
         suggestEnding: false,
         endingReason: '',
         ...(nextCard ? { nextCard } : {}),
@@ -640,10 +552,10 @@ export async function handleAiPolish(
       editNote?: string;
     }>({
       systemPrompt:
-        '中文小说润色编辑。贴合开篇文风优化表达，保留原意与关键词，不擅自决定成败。仅输出JSON：{"polishedText":"...","editNote":"<=15字说明"}。',
+        '中文小说润色编辑。贴合开篇文风优化表达，保留原意，不擅自推进剧情。仅输出JSON：{"polishedText":"...","editNote":"<=15字说明"}。',
       userPrompt: `${
         prologue.trim() ? `开篇：${prologue.slice(0, 300)}\n` : ''
-      }关键词：「${conditionCard.prompt ?? ''}」\n原稿：${draft}`,
+      }${conditionCard.prompt ? `可选灵感词：「${conditionCard.prompt}」\n` : ''}原稿：${draft}`,
       maxTokens: 320,
       reasoningEffort: 'low',
     });
@@ -703,16 +615,15 @@ export async function handleAiTeammateTurn(
             participant.personaPrompt || participant.personaTitle || '有梗真人'
           }）。`;
 
-    const cardLine =
-      conditionCard.type === 'event'
-        ? `现场背景：${conditionCard.prompt ?? ''}（禁复读原文，自然接反应即可）`
-        : `必含词：「${conditionCard.prompt ?? ''}」（随口自然带出）`;
+    const cardLine = conditionCard.prompt
+      ? `可选灵感词：「${conditionCard.prompt}」（顺手可带，不强求）`
+      : '自由接龙，顺势推进即可。';
 
     const { data: parsed, usage } = await generateOpenAICompatJsonWithUsage<{
       actionText?: string;
     }>({
       systemPrompt:
-        '你是和朋友摸鱼接龙的真实人类玩家，贴合当前画风。口语自然、简短（30~70字）、带冷幽默包袱；禁尬演和网文动作（猛虎落地势/滑铲/嘴角勾起/眼神骤冷/深吸一口气），不写最终成败。仅输出JSON：{"actionText":"..."}。',
+        '你是和朋友摸鱼接龙的真实人类玩家，贴合当前画风。口语自然、简短（30~70字）、带冷幽默包袱；禁尬演和网文动作（猛虎落地势/滑铲/嘴角勾起/眼神骤冷/深吸一口气）。仅输出JSON：{"actionText":"..."}。',
       userPrompt: `${contextText}\n---\n${roleLine}\n${cardLine}`,
       maxTokens: 180,
       reasoningEffort: 'low',
@@ -756,14 +667,6 @@ export async function handleAiFinale(
           ContextTurnLike & {
             authorId: string;
             isAiStandIn?: boolean;
-            gmOutcome: {
-              roll: number;
-              tierLabel: string;
-              expansion?: string;
-              gmContinuation: string;
-              twist?: string;
-              criticalTwist?: string;
-            };
           }
         >)
       : [];
@@ -777,10 +680,10 @@ export async function handleAiFinale(
       windowSize: 16,
     });
 
-    const participantLines = participants.map(
-      (p) =>
-        `- id:${p.id} | ${p.name} (${p.kind === 'ai' ? 'AI' : '真人'}·${p.personaTitle})`
-    );
+    const participantLines = participants.map((p) => {
+      const count = turns.filter((t) => t.authorId === p.id).length;
+      return `- id:${p.id} | ${p.name} (${p.kind === 'ai' ? 'AI' : '真人'}·${p.personaTitle}·共${count}回合)`;
+    });
 
     const { data: parsed, usage } = await generateOpenAICompatJsonWithUsage<{
       absurdTitle?: string;
@@ -801,7 +704,7 @@ export async function handleAiFinale(
       }>;
     }>({
       systemPrompt:
-        '脱口秀颁奖司仪，精准复盘接龙名场面与大失败翻车，风趣克制不冒犯。必须为名单中每位成员颁发奖项。仅输出合法JSON。',
+        '毒舌测试复盘主持，纯粹根据各位成员的真实发言内容、发言回合数与脑洞走向生成风趣克制的复盘报告与缺陷标签评定，不提及任何骰子或点数。必须为名单中每位成员颁发奖项。仅输出合法JSON。',
       userPrompt: `${storyContext}
 
 成员名单：
@@ -818,14 +721,6 @@ ${participantLines.join('\n')}
         (a) => a.participantId === p.id || a.participantName === p.name
       );
       const pTurns = turns.filter((t) => t.authorId === p.id);
-      const avgRoll =
-        pTurns.length > 0
-          ? Math.round(
-              (pTurns.reduce((acc, t) => acc + t.gmOutcome.roll, 0) /
-                pTurns.length) *
-                10
-            ) / 10
-          : null;
       return {
         participantId: p.id,
         participantName: p.name,
@@ -833,19 +728,23 @@ ${participantLines.join('\n')}
         awardTitle: found?.awardTitle || '全场神秘吃瓜王',
         roastCommentary:
           found?.roastCommentary ||
-          '在关键时刻保持了极高情绪稳定性，完整见证了整场事故。',
+          '在关键时刻保持了极高情绪稳定性，完整见证了整场脑洞事故。',
         highlightQuote:
           found?.highlightQuote || '“别看我，剧情自己长腿跑了。”',
         turnsCount: pTurns.length,
-        avgRoll,
+        avgRoll: null,
       };
     });
+
+    const cleanAbsurdTitle = (parsed.absurdTitle || '')
+      .trim()
+      .replace(/^[《「"'“]+|[》」"'”]+$/g, '');
 
     return {
       status: 200,
       body: {
-        absurdTitle: parsed.absurdTitle || `${title}：收官版`,
-        subtitle: parsed.subtitle || '一场从第一颗骰子开始失控的接龙实验',
+        absurdTitle: cleanAbsurdTitle || `${title}：收官版`,
+        subtitle: parsed.subtitle || '一场脑洞一路狂奔的多人接龙复盘',
         plotSummary:
           parsed.plotSummary ||
           '众人齐心协力，把一个自由脑洞写成了意想不到的故事。',

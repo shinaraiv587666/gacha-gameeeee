@@ -23,8 +23,6 @@ import {
   generateRoomCode,
   getNextTurnIndex,
   removeParticipantFromQueue,
-  rollD20,
-  validateConditionCard,
 } from './game/engine';
 import type {
   AppView,
@@ -64,11 +62,7 @@ import {
   releaseSyncedTurnLock,
   subscribeToRoom,
 } from './utils/roomSync';
-import {
-  playDiceRollSound,
-  playDiceTick,
-  playSoftClick,
-} from './utils/sound';
+import { playSoftClick } from './utils/sound';
 
 const STORAGE_KEY = 'dice_quill_session_v3';
 
@@ -491,12 +485,7 @@ export default function App() {
   }): Promise<boolean> => {
     const { activeSession, writer, playerText, wasPolished, isAiStandIn } =
       params;
-    const roll = rollD20();
     const nextTurnNumber = activeSession.turns.length + 1;
-    const strictCardMatched = validateConditionCard(
-      playerText,
-      activeSession.activeCard
-    );
 
     const pendingId = `pending-${Date.now()}`;
     setPendingResolution({
@@ -511,26 +500,32 @@ export default function App() {
       conditionCard: activeSession.activeCard,
       playerText,
       phase: 'evaluating',
-      displayRoll: rollD20(),
     });
 
     let gmOutcome: DiceRollOutcome;
     try {
-      gmOutcome = await requestGmResolve({
+      const resolved = await requestGmResolve({
         session: activeSession,
         authorName: writer.name,
         playerText,
         conditionCard: activeSession.activeCard,
-        roll,
         turnNumber: nextTurnNumber,
-        strictCardMatched,
       });
+      gmOutcome = {
+        ...resolved,
+        roll: 0,
+        tier: 'success',
+        tierLabel: '',
+        cardIntegrated: true,
+        twist: '',
+        criticalTwist: '',
+      };
     } catch (err: unknown) {
       setPendingResolution(null);
       setErrorMessage(
         err instanceof Error
           ? err.message
-          : 'RuntimeEngine 结算失败，请稍后重试。'
+          : 'RuntimeEngine 补镜失败，请稍后重试。'
       );
       return false;
     }
@@ -539,50 +534,13 @@ export default function App() {
     setPendingResolution((prev) =>
       prev ? { ...prev, phase: 'comment', gmOutcome } : null
     );
-    await sleep(220);
+    await sleep(160);
 
-    // Layer 2: Baimiao scene expansion
+    // Layer 2: Baimiao cutaway expansion
     setPendingResolution((prev) =>
       prev ? { ...prev, phase: 'expansion' } : null
     );
-    await sleep(260);
-
-    // Layer 3: D20 roll below expansion
-    setPendingResolution((prev) =>
-      prev ? { ...prev, phase: 'rolling', displayRoll: rollD20() } : null
-    );
-    const decelerationSteps = [45, 55, 70, 90, 115, 145];
-    for (let i = 0; i < decelerationSteps.length; i += 1) {
-      const ratio = i / (decelerationSteps.length - 1);
-      playDiceTick(soundEnabledRef.current, ratio);
-      setPendingResolution((prev) =>
-        prev ? { ...prev, displayRoll: rollD20() } : null
-      );
-      await sleep(decelerationSteps[i]);
-    }
-
-    setPendingResolution((prev) =>
-      prev
-        ? {
-            ...prev,
-            phase: 'dice_locked',
-            displayRoll: gmOutcome.roll,
-          }
-        : null
-    );
-    playDiceRollSound(gmOutcome.tier, soundEnabledRef.current);
-    await sleep(280);
-
-    // Layer 4 (only on crit_fail 1~5): Sudden Event / Plot Twist
-    const hasCritTwist =
-      gmOutcome.tier === 'crit_fail' &&
-      Boolean((gmOutcome.twist || gmOutcome.criticalTwist || '').trim());
-    if (hasCritTwist) {
-      setPendingResolution((prev) =>
-        prev ? { ...prev, phase: 'twist' } : null
-      );
-      await sleep(300);
-    }
+    await sleep(180);
 
     const newTurn: StoryTurn = {
       id: `turn-${Date.now()}`,
@@ -712,7 +670,6 @@ export default function App() {
       conditionCard: session.activeCard,
       playerText: '',
       phase: 'generating',
-      displayRoll: rollD20(),
     });
     try {
       const { actionText, usage: teammateUsage } = await requestAiTeammateTurn({

@@ -109,8 +109,8 @@ export function downloadAwardCardPng(
 
   ctx.fillStyle = '#868A91';
   ctx.font = '500 20px "JetBrains Mono", monospace';
-  const statsLine = `commits=${award.turnsCount}  |  avg_d20=${
-    award.avgRoll !== null ? `${award.avgRoll}/20` : 'N/A'
+  const statsLine = `commits=${award.turnsCount}  |  role=${
+    award.participantKind === 'ai' ? 'MockBot' : 'Member'
   }`;
   ctx.fillText(statsLine, 116, y + 192);
 

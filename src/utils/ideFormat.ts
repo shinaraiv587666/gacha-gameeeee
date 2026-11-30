@@ -1,15 +1,8 @@
-import type { DiceRollOutcome, Participant } from '../types/story.ts';
+import type { Participant } from '../types/story.ts';
 
 export interface RandomTeammateProfile {
   name: string;
   personality: string;
-}
-
-export interface LogcatRollFormat {
-  level: 'I' | 'W' | 'E';
-  tag: string;
-  status: string;
-  line: string;
 }
 
 const LOCAL_RANDOM_TEAMMATES: RandomTeammateProfile[] = [
@@ -85,45 +78,6 @@ export function formatParticipantFilename(
     .slice(0, 14);
   const safeBase = cleaned || `member_${index + 1}`;
   return `${prefix}_${safeBase}.kt`;
-}
-
-/**
- * Formats a D20 outcome into an authentic compact Android Logcat verdict line.
- */
-export function formatLogcatRollBadge(
-  roll: number,
-  tier: DiceRollOutcome['tier']
-): LogcatRollFormat {
-  if (tier === 'crit_success') {
-    return {
-      level: 'I',
-      tag: 'DiceEngine',
-      status: 'PASS - CRITICAL',
-      line: `I/DiceEngine [${roll}/20 PASS - CRITICAL]`,
-    };
-  }
-  if (tier === 'success') {
-    return {
-      level: 'I',
-      tag: 'DiceEngine',
-      status: 'OK',
-      line: `I/DiceEngine [${roll}/20 OK]`,
-    };
-  }
-  if (tier === 'partial') {
-    return {
-      level: 'W',
-      tag: 'DiceEngine',
-      status: 'WARN',
-      line: `W/DiceEngine [${roll}/20 WARN]`,
-    };
-  }
-  return {
-    level: 'E',
-    tag: 'FATAL EXCEPTION',
-    status: 'CRASH',
-    line: `E/FATAL EXCEPTION [${roll}/20 CRASH]`,
-  };
 }
 
 /**

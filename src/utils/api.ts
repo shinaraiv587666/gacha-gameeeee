@@ -30,9 +30,7 @@ export async function requestGmResolve(params: {
   authorName: string;
   playerText: string;
   conditionCard: ConditionCard;
-  roll: number;
   turnNumber: number;
-  strictCardMatched: boolean;
 }): Promise<DiceRollOutcome> {
   return postJson<DiceRollOutcome>('/api/gm/resolve', {
     title: params.session.title,
@@ -43,9 +41,7 @@ export async function requestGmResolve(params: {
     authorName: params.authorName,
     playerText: params.playerText,
     conditionCard: params.conditionCard,
-    roll: params.roll,
     turnNumber: params.turnNumber,
-    strictCardMatched: params.strictCardMatched,
   });
 }
 

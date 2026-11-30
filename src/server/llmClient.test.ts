@@ -17,7 +17,6 @@ import {
   normalizeCompactKeywordCard,
   normalizeRandomTeammate,
   sanitizeHostFeedback,
-  validateConditionCardServer,
 } from './gmHandlers.ts';
 import {
   buildDenoisedStoryContext,
@@ -27,7 +26,6 @@ import {
 import { RoomStore, sanitizeRoomCode } from './roomStore.ts';
 import {
   formatDefectAwardTag,
-  formatLogcatRollBadge,
   formatParticipantFilename,
   formatTokenHeapLabel,
   normalizeRoomCodeInput,
@@ -105,25 +103,6 @@ test('generateOpenAICompatJson sends standard OpenAI Chat Completions payload', 
   assert.deepEqual(result, { ok: true, msg: 'hello' });
 });
 
-test('validateConditionCardServer enforces keyword matching and never exact-matches EnvEvent sentences', () => {
-  const kwCard = {
-    type: 'keyword',
-    prompt: '凉炒饭',
-    matchTokens: ['凉炒饭', '炒饭'],
-  };
-  assert.equal(validateConditionCardServer('111', kwCard), false);
-  assert.equal(validateConditionCardServer('我转身离开了房间', kwCard), false);
-  assert.equal(validateConditionCardServer('我端出一盘炒饭', kwCard), true);
-
-  const evCard = {
-    type: 'event',
-    prompt: '楼道感应灯忽然全灭，黑暗里响起拖鞋踢踏声',
-    matchTokens: ['感应灯'],
-  };
-  assert.equal(validateConditionCardServer('111', evCard), false);
-  assert.equal(validateConditionCardServer('我假装镇定继续低头刷手机。', evCard), true);
-});
-
 test('condenseKeywordAssert enforces strict 2-5 char concrete terms and rejects uncondensable sentences', () => {
   assert.equal(condenseKeywordAssert('生锈铁锁'), '生锈铁锁');
   assert.equal(condenseKeywordAssert('一把生锈铁锁'), '生锈铁锁');
@@ -145,25 +124,21 @@ test('sanitizeHostFeedback strips exclamation marks and enforces concise <=15 ch
   assert.equal(clamped.includes('!'), false);
 });
 
-test('normalizeAiGeneratedCard condenses keywords to 2-5 chars, keeps 1 bonus token on events, and rejects full-sentence keywords', () => {
+test('normalizeAiGeneratedCard normalizes optional inspiration words to 2-5 chars and rejects full-sentence keywords', () => {
   const validKw = normalizeAiGeneratedCard(
     {
       type: 'keyword',
       prompt: '一枚缺了角的玉佩',
-      hint: '把玉佩融入你的行动中。',
+      hint: '可选灵感提示，想用就用。',
       matchTokens: ['玉佩', '缺了角'],
     },
     'test1'
   );
   assert.ok(validKw);
   assert.equal(validKw.type, 'keyword');
-  assert.equal(validKw.label, '必含关键词卡');
+  assert.equal(validKw.label, '可选灵感词');
   assert.equal(validKw.prompt, '玉佩');
   assert.ok(validKw.prompt.length >= 2 && validKw.prompt.length <= 5);
-  assert.equal(
-    validateConditionCardServer('我摸出怀里那枚玉佩拍在案上。', validKw),
-    true
-  );
 
   const rejectedLongKw = normalizeAiGeneratedCard(
     {
@@ -174,19 +149,6 @@ test('normalizeAiGeneratedCard condenses keywords to 2-5 chars, keeps 1 bonus to
     'test-bad-kw'
   );
   assert.equal(rejectedLongKw, null);
-
-  const validEv = normalizeAiGeneratedCard(
-    {
-      type: 'event',
-      prompt: '飞船舷窗外突然飘过一头发光的鲸鱼',
-      matchTokens: ['鲸鱼', '舷窗'],
-    },
-    'test2'
-  );
-  assert.ok(validEv);
-  assert.equal(validEv.type, 'event');
-  assert.equal(validEv.label, '突发环境事件');
-  assert.deepEqual(validEv.matchTokens, ['鲸鱼']);
 
   assert.equal(normalizeAiGeneratedCard({ type: 'invalid', prompt: 'x' }), null);
   assert.equal(normalizeAiGeneratedCard(null), null);
@@ -264,24 +226,7 @@ test('normalizeRandomTeammate validates LLM payload and rejects malformed shapes
   assert.equal(normalizeRandomTeammate(null), null);
 });
 
-test('Android Studio IDE formatting helpers render authentic Logcat, filenames, defect tags, and branch codes', () => {
-  assert.equal(
-    formatLogcatRollBadge(20, 'crit_success').line,
-    'I/DiceEngine [20/20 PASS - CRITICAL]'
-  );
-  assert.equal(
-    formatLogcatRollBadge(14, 'success').line,
-    'I/DiceEngine [14/20 OK]'
-  );
-  assert.equal(
-    formatLogcatRollBadge(8, 'partial').line,
-    'W/DiceEngine [8/20 WARN]'
-  );
-  assert.equal(
-    formatLogcatRollBadge(2, 'crit_fail').line,
-    'E/FATAL EXCEPTION [2/20 CRASH]'
-  );
-
+test('Android Studio IDE formatting helpers render authentic filenames, defect tags, branch codes, and token heap', () => {
   assert.equal(
     formatParticipantFilename({ name: '陈墨', kind: 'human', isHost: true }, 0),
     'qa_陈墨.kt'
@@ -404,7 +349,7 @@ test('denoised sliding-window context strips comments/dice/card logs and rolling
   assert.equal(ctx.includes('第4步动作'), false);
   assert.equal(ctx.includes('第5步动作'), true);
   assert.equal(ctx.includes('第12步动作'), true);
-  assert.equal(ctx.includes('突发：第12回合大失败突发'), true);
+  assert.equal(ctx.includes('突发：'), false);
   assert.equal(ctx.includes('绝不应出现的短评噪音'), false);
 
   // Rolling summary cadence checks

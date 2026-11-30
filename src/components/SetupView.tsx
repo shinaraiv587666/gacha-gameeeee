@@ -428,7 +428,7 @@ export function SetupView({
                   setPrologue(e.target.value);
                   if (formError) setFormError('');
                 }}
-                placeholder="写下你的第一段开头，任何世界观和风格都可以，系统会自动适配语境与动态 Assert 词卡…"
+                placeholder="写下你的第一段开头，任何世界观和风格都可以，系统会自动适配语境与可选灵感词…"
                 className="w-full px-3.5 py-2.5 text-[14px] leading-[1.8] bg-[#1E1F22] border border-[#393B40] rounded text-[#DFE1E5] placeholder-[#7A7E85] focus:outline-none focus:border-[#3574F0] resize-y"
               />
             </div>

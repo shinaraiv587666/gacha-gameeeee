@@ -26,8 +26,8 @@ export interface ContextTurnLike {
 
 /**
  * Extracts only the clean narrative prose of a single turn:
- * player action + baimiao expansion + crit-fail twist (if any).
- * Drops comments, dice numbers, card logs, and timestamps completely.
+ * player action + baimiao cutaway expansion.
+ * Drops comments, legacy dice/twist metadata, and timestamps completely.
  */
 export function formatDenoisedTurn(turn: ContextTurnLike): string {
   const parts: string[] = [`${turn.authorName}：${turn.playerText.trim()}`];
@@ -38,15 +38,6 @@ export function formatDenoisedTurn(turn: ContextTurnLike): string {
   ).trim();
   if (expansion) {
     parts.push(expansion);
-  }
-  const isCritFail =
-    turn.gmOutcome?.tier === 'crit_fail' ||
-    (typeof turn.gmOutcome?.roll === 'number' && turn.gmOutcome.roll <= 5);
-  const twist = isCritFail
-    ? (turn.gmOutcome?.twist || turn.gmOutcome?.criticalTwist || '').trim()
-    : '';
-  if (twist) {
-    parts.push(`突发：${twist}`);
   }
   return parts.join('\n');
 }

@@ -247,15 +247,15 @@ export function FinaleView({
                         </p>
                       </div>
                       <div className="rounded bg-[#1E1F22] border border-[#393B40] p-2.5">
-                        <p className="text-[11px] font-mono text-[#868A91]">Avg D20</p>
+                        <p className="text-[11px] font-mono text-[#868A91]">Contributors</p>
                         <p className="font-mono text-xl font-semibold text-[#6AAB73] tabular-nums">
-                          {stats.averageRoll ?? '—'}
+                          {session.participants.length}
                         </p>
                       </div>
                       <div className="rounded bg-[#1E1F22] border border-[#393B40] p-2.5">
-                        <p className="text-[11px] font-mono text-[#868A91]">P0 Crashes</p>
-                        <p className="font-mono text-xl font-semibold text-[#F75464] tabular-nums">
-                          {stats.critFailCount}
+                        <p className="text-[11px] font-mono text-[#868A91]">Avg Chars</p>
+                        <p className="font-mono text-xl font-semibold text-[#56A8F5] tabular-nums">
+                          {stats.avgCharsPerTurn}
                         </p>
                       </div>
                     </div>
@@ -345,7 +345,6 @@ export function FinaleView({
                               <span className="text-[11px] font-mono text-[#868A91] tabular-nums">
                                 {award.participantKind === 'ai' ? 'MockBot' : 'Member'} ·{' '}
                                 {award.turnsCount} commits
-                                {award.avgRoll !== null ? ` · avg ${award.avgRoll}` : ''}
                               </span>
                             </div>
 
@@ -405,10 +404,10 @@ export function FinaleView({
                               )}
                             </p>
                             <p className="font-mono text-[11px] text-[#868A91] tabular-nums">
-                              commits={selectedAward.turnsCount} · avg_score=
-                              {selectedAward.avgRoll !== null
-                                ? `${selectedAward.avgRoll}/20`
-                                : 'N/A'}
+                              commits={selectedAward.turnsCount} · role=
+                              {selectedAward.participantKind === 'ai'
+                                ? 'MockBot'
+                                : 'Member'}
                             </p>
                           </div>
 
@@ -524,31 +523,30 @@ export function FinaleView({
             <div className="space-y-5 text-[15px] leading-[1.9] text-[#DFE1E5]">
               <p className="whitespace-pre-wrap">{session.prologue}</p>
 
-              {session.turns.map((turn) => (
-                <div key={turn.id} className="space-y-3">
-                  {includeEngineLogs && (
-                    <p className="font-mono text-xs text-[#868A91] border-t border-[#393B40] pt-3">
-                      // Commit #{turn.turnNumber} · {turn.authorName} · Assert「
-                      {turn.conditionCard.prompt}」
+              {session.turns.map((turn) => {
+                const commentText =
+                  turn.gmOutcome.comment || turn.gmOutcome.cardFeedback;
+                const expText =
+                  turn.gmOutcome.expansion || turn.gmOutcome.gmContinuation;
+                return (
+                  <div key={turn.id} className="space-y-3">
+                    {includeEngineLogs && (
+                      <p className="font-mono text-xs text-[#868A91] border-t border-[#393B40] pt-3">
+                        // Commit #{turn.turnNumber} · {turn.authorName}
+                      </p>
+                    )}
+                    <p className="whitespace-pre-wrap">{turn.playerText}</p>
+                    {includeEngineLogs && commentText && (
+                      <p className="font-mono text-xs text-[#B3AE60]">
+                        @RuntimeEngine: {commentText}
+                      </p>
+                    )}
+                    <p className="whitespace-pre-wrap text-[#BCBEC4]">
+                      {expText}
                     </p>
-                  )}
-                  <p className="whitespace-pre-wrap">{turn.playerText}</p>
-                  {includeEngineLogs && (
-                    <p className="font-mono text-xs text-[#6AAB73]">
-                      I/DiceEngine [{turn.gmOutcome.roll}/20] ·{' '}
-                      {turn.gmOutcome.cardIntegrated ? 'ASSERT_PASS' : 'ASSERT_FAIL'}
-                    </p>
-                  )}
-                  <p className="whitespace-pre-wrap text-[#BCBEC4]">
-                    {turn.gmOutcome.gmContinuation}
-                  </p>
-                  {turn.gmOutcome.criticalTwist && (
-                    <p className="whitespace-pre-wrap text-[#F75464]/95">
-                      {turn.gmOutcome.criticalTwist}
-                    </p>
-                  )}
-                </div>
-              ))}
+                  </div>
+                );
+              })}
             </div>
 
             <footer className="border-t border-[#393B40] pt-4 text-center text-xs font-mono text-[#7A7E85]">
