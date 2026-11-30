@@ -2,144 +2,53 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-serif: "Noto Serif SC", "Playfair Display", Georgia, serif;
-  --font-sans: "Plus Jakarta Sans", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-sans: "Inter", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 @layer base {
   body {
     font-family: var(--font-sans);
-    background-color: #0F1115;
-    color: #E6E8EE;
-    letter-spacing: 0.01em;
+    background-color: #1E1F22;
+    color: #BCBEC4;
+    letter-spacing: 0.005em;
   }
 
-  h1, h2, h3, .font-editorial {
-    font-family: var(--font-serif);
+  code, pre, kbd, .font-code {
+    font-family: var(--font-mono);
   }
 }
 
-/* Custom restrained dark scrollbar for single chat stream */
-.noir-scroll::-webkit-scrollbar {
-  width: 6px;
+/* Authentic Android Studio Darcula thin scrollbar */
+.ide-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
 }
-.noir-scroll::-webkit-scrollbar-track {
+.ide-scroll::-webkit-scrollbar-track {
   background: transparent;
 }
-.noir-scroll::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
-  border-radius: 999px;
+.ide-scroll::-webkit-scrollbar-thumb {
+  background: rgba(134, 138, 145, 0.25);
+  border-radius: 4px;
 }
-.noir-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.22);
-}
-
-/* Core Tabletop Micro-Animations (compositor-only: transform & opacity) */
-@keyframes screen-shake {
-  0%, 100% { transform: translate3d(0, 0, 0); }
-  15% { transform: translate3d(-7px, 0, 0); }
-  30% { transform: translate3d(6px, 0, 0); }
-  45% { transform: translate3d(-5px, 0, 0); }
-  60% { transform: translate3d(4px, 0, 0); }
-  75% { transform: translate3d(-2px, 0, 0); }
+.ide-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(134, 138, 145, 0.45);
 }
 
-@keyframes vignette-flash {
-  0% { opacity: 0; }
-  25% { opacity: 1; }
-  100% { opacity: 0; }
-}
-
-@keyframes stamp-slam {
+/* Restrained, office-safe IDE micro-transitions only (zero screen shake or flash) */
+@keyframes ide-fade-in {
   0% {
     opacity: 0;
-    transform: scale(2.2) rotate(-18deg);
-  }
-  65% {
-    opacity: 1;
-    transform: scale(0.92) rotate(-7deg);
+    transform: translateY(4px);
   }
   100% {
     opacity: 1;
-    transform: scale(1) rotate(-8deg);
+    transform: translateY(0);
   }
 }
 
-@keyframes card-flip-y {
-  0% {
-    transform: perspective(700px) rotateY(0deg);
-    opacity: 1;
-  }
-  50% {
-    transform: perspective(700px) rotateY(90deg);
-    opacity: 0.65;
-  }
-  100% {
-    transform: perspective(700px) rotateY(0deg);
-    opacity: 1;
-  }
-}
-
-@keyframes slide-in-banner {
-  0% {
-    opacity: 0;
-    transform: translateY(-10px) scale(0.985);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-@keyframes dice-wobble {
-  0% { transform: rotate(0deg) scale(1); }
-  25% { transform: rotate(16deg) scale(1.06); }
-  50% { transform: rotate(-14deg) scale(0.96); }
-  75% { transform: rotate(10deg) scale(1.04); }
-  100% { transform: rotate(0deg) scale(1); }
-}
-
-@keyframes gold-sparkle {
-  0%, 100% { opacity: 0.25; transform: scale(0.75); }
-  50% { opacity: 1; transform: scale(1.25); }
-}
-
-@keyframes fade-rise {
-  0% { opacity: 0; transform: translateY(8px); }
-  100% { opacity: 1; transform: translateY(0); }
-}
-
-.animate-screen-shake {
-  animation: screen-shake 320ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
-}
-
-.animate-vignette-flash {
-  animation: vignette-flash 650ms ease-out forwards;
-}
-
-.animate-stamp-slam {
-  animation: stamp-slam 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.animate-card-flip {
-  animation: card-flip-y 440ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.animate-slide-in-banner {
-  animation: slide-in-banner 340ms cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-
-.animate-dice-wobble {
-  animation: dice-wobble 260ms linear infinite;
-}
-
-.animate-gold-sparkle {
-  animation: gold-sparkle 1.4s ease-in-out infinite;
-}
-
-.animate-fade-rise {
-  animation: fade-rise 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+.animate-ide-fade {
+  animation: ide-fade-in 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 @media (prefers-reduced-motion: reduce) {

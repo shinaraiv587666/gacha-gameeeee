@@ -9,6 +9,7 @@ import {
   handleAiConditionCard,
   handleAiFinale,
   handleAiPolish,
+  handleAiRandomTeammate,
   handleAiTeammateTurn,
   handleGmResolve,
 } from './src/server/gmHandlers.ts';
@@ -66,6 +67,13 @@ async function startServer() {
 
   app.post('/api/ai/condition-card', async (req, res) => {
     const result = await handleAiConditionCard(
+      (req.body ?? {}) as Record<string, unknown>
+    );
+    return res.status(result.status).json(result.body);
+  });
+
+  app.post('/api/ai/random-teammate', async (req, res) => {
+    const result = await handleAiRandomTeammate(
       (req.body ?? {}) as Record<string, unknown>
     );
     return res.status(result.status).json(result.body);

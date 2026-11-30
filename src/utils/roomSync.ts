@@ -1,5 +1,6 @@
 import { getSupabaseClient } from '../lib/supabase';
 import type { Participant, StorySession } from '../types/story';
+import { normalizeRoomCodeInput } from './ideFormat';
 
 export interface SyncedRoomPayload {
   roomCode: string;
@@ -94,10 +95,10 @@ export async function joinSyncedRoom(
   rawRoomCode: string,
   nickname: string
 ): Promise<JoinRoomResult> {
-  const code = rawRoomCode.trim().toUpperCase();
+  const code = normalizeRoomCodeInput(rawRoomCode);
   const cleanName = nickname.trim().slice(0, 20);
   if (!/^[A-Z0-9]{4,12}$/.test(code)) {
-    throw new Error('请输入正确的房间号（4-12 位字母或数字）。');
+    throw new Error('请输入正确的分支/会话号（4-12 位字母或数字）。');
   }
   if (!cleanName) {
     throw new Error('请输入你的联机昵称。');

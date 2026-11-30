@@ -1,4 +1,5 @@
 import type { FinaleReport, ParticipantAward } from '../types/story';
+import { formatDefectAwardTag } from './ideFormat';
 
 function wrapLines(
   ctx: CanvasRenderingContext2D,
@@ -28,152 +29,147 @@ function wrapLines(
 export function downloadAwardCardPng(
   finale: FinaleReport,
   award: ParticipantAward,
-  genreName: string,
+  awardIndex: number,
+  roomCode: string,
   totalTurns: number
 ): void {
   const width = 900;
-  const height = 1220;
+  const height = 1180;
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
-  // Midnight Noir Tabletop Canvas
-  ctx.fillStyle = '#0F1115';
+  const defectTag = formatDefectAwardTag(award.awardTitle, awardIndex);
+
+  // Android Studio Darcula Canvas (#1E1F22)
+  ctx.fillStyle = '#1E1F22';
   ctx.fillRect(0, 0, width, height);
 
-  // Subtle top crimson glow accent
-  const topGrad = ctx.createLinearGradient(0, 0, width, 0);
-  topGrad.addColorStop(0, '#E53E3E');
-  topGrad.addColorStop(0.5, '#F59E0B');
-  topGrad.addColorStop(1, '#E53E3E');
-  ctx.fillStyle = topGrad;
+  // Outer panel frame (#2B2D30 header + #393B40 border)
+  ctx.fillStyle = '#2B2D30';
+  ctx.fillRect(42, 42, width - 84, 62);
+  ctx.fillStyle = '#6AAB73';
   ctx.fillRect(42, 42, width - 84, 4);
 
-  // Outer & Inner frames
-  ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+  ctx.strokeStyle = '#393B40';
   ctx.lineWidth = 2;
   ctx.strokeRect(42, 42, width - 84, height - 84);
 
-  ctx.strokeStyle = 'rgba(255,255,255,0.06)';
-  ctx.lineWidth = 1;
-  ctx.strokeRect(54, 54, width - 108, height - 108);
-
   // Header metadata
-  ctx.fillStyle = '#98A0B0';
-  ctx.font = '500 22px "Noto Sans SC", sans-serif';
-  ctx.fillText('骰笔奇谭 · 暗夜结案战报', 92, 118);
+  ctx.fillStyle = '#DFE1E5';
+  ctx.font = '600 20px "JetBrains Mono", monospace';
+  ctx.fillText('app-core — AuditReport.md [Android Studio]', 76, 82);
 
   ctx.textAlign = 'right';
-  ctx.fillText(`${genreName} · 共 ${totalTurns} 回合`, width - 92, 118);
+  ctx.fillStyle = '#6AAB73';
+  ctx.fillText(`room/${roomCode} · ${totalTurns} commits`, width - 76, 82);
   ctx.textAlign = 'left';
 
-  // Horizontal rule
-  ctx.strokeStyle = 'rgba(255,255,255,0.1)';
-  ctx.beginPath();
-  ctx.moveTo(92, 144);
-  ctx.lineTo(width - 92, 144);
-  ctx.stroke();
+  // Release title
+  ctx.fillStyle = '#6AAB73';
+  ctx.font = '600 18px "JetBrains Mono", monospace';
+  ctx.fillText('RELEASE_SUMMARY_TITLE', 80, 158);
 
-  // Absurd book title
-  ctx.fillStyle = '#E6E8EE';
-  ctx.font = '700 44px "Noto Serif SC", Georgia, serif';
-  const titleLines = wrapLines(ctx, `《${finale.absurdTitle}》`, width - 184);
+  ctx.fillStyle = '#DFE1E5';
+  ctx.font = '700 40px "Noto Sans SC", sans-serif';
+  const titleLines = wrapLines(ctx, `《${finale.absurdTitle}》`, width - 160);
   let y = 216;
   for (const line of titleLines.slice(0, 2)) {
-    ctx.fillText(line, 92, y);
-    y += 58;
+    ctx.fillText(line, 80, y);
+    y += 54;
   }
 
-  ctx.fillStyle = '#F59E0B';
-  ctx.font = '400 24px "Noto Sans SC", sans-serif';
-  ctx.fillText(finale.subtitle, 92, y + 6);
+  ctx.fillStyle = '#E0AF68';
+  ctx.font = '500 22px "JetBrains Mono", "Noto Sans SC", sans-serif';
+  ctx.fillText(`// ${finale.subtitle}`, 80, y + 6);
 
-  // Noir award dossier card
-  y += 58;
-  ctx.fillStyle = '#161920';
-  ctx.fillRect(92, y, width - 184, 240);
-  ctx.strokeStyle = 'rgba(245, 158, 11, 0.35)';
+  // Defect Tag Panel
+  y += 52;
+  ctx.fillStyle = '#2B2D30';
+  ctx.fillRect(80, y, width - 160, 232);
+  ctx.strokeStyle = '#393B40';
   ctx.lineWidth = 1.5;
-  ctx.strokeRect(92, y, width - 184, 240);
+  ctx.strokeRect(80, y, width - 160, 232);
 
-  ctx.fillStyle = '#F59E0B';
-  ctx.font = '600 22px "Noto Sans SC", sans-serif';
+  ctx.fillStyle = '#56A8F5';
+  ctx.font = '600 22px "JetBrains Mono", "Noto Sans SC", sans-serif';
   ctx.fillText(
-    `${award.participantName} · ${award.participantKind === 'ai' ? 'AI 队友' : '真人玩家'}`,
-    128,
+    `assignee: ${award.participantName} (${
+      award.participantKind === 'ai' ? 'MockBot' : 'Member'
+    })`,
+    116,
     y + 56
   );
 
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = '700 54px "Noto Serif SC", Georgia, serif';
-  ctx.fillText(`「${award.awardTitle}」`, 124, y + 138);
+  ctx.fillStyle = '#F75464';
+  ctx.font = '700 44px "JetBrains Mono", "Noto Sans SC", sans-serif';
+  ctx.fillText(defectTag, 114, y + 134);
 
-  ctx.fillStyle = '#98A0B0';
-  ctx.font = '500 22px "JetBrains Mono", monospace';
-  const statsLine = `执笔 ${award.turnsCount} 回合  ·  平均掷骰 ${
-    award.avgRoll !== null ? `${award.avgRoll} / 20` : '观战吃瓜'
+  ctx.fillStyle = '#868A91';
+  ctx.font = '500 20px "JetBrains Mono", monospace';
+  const statsLine = `commits=${award.turnsCount}  |  avg_d20=${
+    award.avgRoll !== null ? `${award.avgRoll}/20` : 'N/A'
   }`;
-  ctx.fillText(statsLine, 128, y + 198);
+  ctx.fillText(statsLine, 116, y + 192);
 
-  // Roast commentary
-  y += 302;
-  ctx.fillStyle = '#F43F5E';
-  ctx.font = '600 22px "Noto Sans SC", sans-serif';
-  ctx.fillText('主持毒舌评语', 92, y);
+  // QA Roast Commentary
+  y += 290;
+  ctx.fillStyle = '#6AAB73';
+  ctx.font = '600 20px "JetBrains Mono", "Noto Sans SC", sans-serif';
+  ctx.fillText('// QA 验收复盘评语', 80, y);
 
-  y += 46;
-  ctx.fillStyle = '#E6E8EE';
-  ctx.font = '400 27px "Noto Serif SC", Georgia, serif';
-  const roastLines = wrapLines(ctx, award.roastCommentary, width - 184);
+  y += 42;
+  ctx.fillStyle = '#DFE1E5';
+  ctx.font = '400 25px "Noto Sans SC", sans-serif';
+  const roastLines = wrapLines(ctx, award.roastCommentary, width - 160);
   for (const line of roastLines.slice(0, 5)) {
-    ctx.fillText(line, 92, y);
-    y += 42;
+    ctx.fillText(line, 80, y);
+    y += 40;
   }
 
-  // Highlight quote box
+  // Stack Trace Quote Box
   y += 28;
-  ctx.fillStyle = '#14171D';
-  ctx.fillRect(92, y, width - 184, 176);
-  ctx.strokeStyle = 'rgba(255,255,255,0.1)';
+  ctx.fillStyle = '#2B2D30';
+  ctx.fillRect(80, y, width - 160, 168);
+  ctx.strokeStyle = '#393B40';
   ctx.lineWidth = 1;
-  ctx.strokeRect(92, y, width - 184, 176);
+  ctx.strokeRect(80, y, width - 160, 168);
 
-  ctx.fillStyle = '#98A0B0';
-  ctx.font = '500 20px "Noto Sans SC", sans-serif';
-  ctx.fillText('个人名场面金句', 124, y + 44);
+  ctx.fillStyle = '#868A91';
+  ctx.font = '600 18px "JetBrains Mono", monospace';
+  ctx.fillText('STACK_TRACE_EVIDENCE', 112, y + 42);
 
-  ctx.fillStyle = '#F3F4F6';
-  ctx.font = '600 26px "Noto Serif SC", Georgia, serif';
-  const quoteLines = wrapLines(ctx, `“${award.highlightQuote}”`, width - 248);
-  let qy = y + 92;
+  ctx.fillStyle = '#DFE1E5';
+  ctx.font = '500 24px "Noto Sans SC", sans-serif';
+  const quoteLines = wrapLines(ctx, `“${award.highlightQuote}”`, width - 224);
+  let qy = y + 88;
   for (const line of quoteLines.slice(0, 2)) {
-    ctx.fillText(line, 124, qy);
-    qy += 40;
+    ctx.fillText(line, 112, qy);
+    qy += 38;
   }
 
-  // Footer stamp
-  ctx.strokeStyle = 'rgba(255,255,255,0.1)';
+  // Bottom Status Bar Strip
+  ctx.fillStyle = '#2B2D30';
+  ctx.fillRect(42, height - 92, width - 84, 50);
+  ctx.strokeStyle = '#393B40';
   ctx.beginPath();
-  ctx.moveTo(92, height - 128);
-  ctx.lineTo(width - 92, height - 128);
+  ctx.moveTo(42, height - 92);
+  ctx.lineTo(width - 42, height - 92);
   ctx.stroke();
 
-  ctx.fillStyle = '#98A0B0';
-  ctx.font = '400 20px "Noto Sans SC", sans-serif';
-  ctx.fillText('高自由度 AI 轻跑团小说接龙 · 暗夜结案档案', 92, height - 84);
+  ctx.fillStyle = '#868A91';
+  ctx.font = '500 18px "JetBrains Mono", monospace';
+  ctx.fillText('main | UTF-8 | LF | Kotlin | QA Audit Passed', 76, height - 60);
 
-  // Crimson stamp
-  ctx.strokeStyle = '#E53E3E';
-  ctx.lineWidth = 3;
-  ctx.strokeRect(width - 166, height - 116, 74, 46);
-  ctx.fillStyle = '#F43F5E';
-  ctx.font = '700 22px "Noto Serif SC", serif';
-  ctx.fillText('结案', width - 151, height - 85);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#6AAB73';
+  ctx.fillText('BUILD SUCCESSFUL', width - 76, height - 60);
+  ctx.textAlign = 'left';
 
   const link = document.createElement('a');
-  link.download = `骰笔奇谭_${award.participantName}_离谱战报.png`;
+  link.download = `AuditReport_${award.participantName}.png`;
   link.href = canvas.toDataURL('image/png');
   link.click();
 }

@@ -8,9 +8,17 @@ import {
 } from './llmClient.ts';
 import {
   normalizeAiGeneratedCard,
+  normalizeRandomTeammate,
   validateConditionCardServer,
 } from './gmHandlers.ts';
-import { RoomStore } from './roomStore.ts';
+import { RoomStore, sanitizeRoomCode } from './roomStore.ts';
+import {
+  formatDefectAwardTag,
+  formatLogcatRollBadge,
+  formatParticipantFilename,
+  normalizeRoomCodeInput,
+  pickLocalRandomTeammate,
+} from '../utils/ideFormat.ts';
 import {
   DEFAULT_FREEFORM_GENRE_ID,
   DEFAULT_FREEFORM_GENRE_NAME,
@@ -186,3 +194,62 @@ test('RoomStore enforces atomic turn lock and prevents simultaneous hijacking', 
   assert.ok('room' in unlock);
   assert.equal(unlock.room.session.isTurnLocked, false);
 });
+
+test('normalizeRandomTeammate validates LLM payload and rejects malformed shapes', () => {
+  const ok = normalizeRandomTeammate({
+    name: ' 王大爷 ',
+    personality: '满脑子阴谋论的物业保安大爷，手里永远拎着保温杯。',
+  });
+  assert.deepEqual(ok, {
+    name: '王大爷',
+    personality: '满脑子阴谋论的物业保安大爷，手里永远拎着保温杯。',
+  });
+  assert.equal(normalizeRandomTeammate({ name: '', personality: '太短' }), null);
+  assert.equal(normalizeRandomTeammate(null), null);
+});
+
+test('Android Studio IDE formatting helpers render authentic Logcat, filenames, defect tags, and branch codes', () => {
+  assert.equal(
+    formatLogcatRollBadge(20, 'crit_success').line,
+    'I/DiceEngine [20/20 PASS - CRITICAL]'
+  );
+  assert.equal(
+    formatLogcatRollBadge(14, 'success').line,
+    'I/DiceEngine [14/20 OK]'
+  );
+  assert.equal(
+    formatLogcatRollBadge(8, 'partial').line,
+    'W/DiceEngine [8/20 WARN]'
+  );
+  assert.equal(
+    formatLogcatRollBadge(2, 'crit_fail').line,
+    'E/FATAL EXCEPTION [2/20 CRASH]'
+  );
+
+  assert.equal(
+    formatParticipantFilename({ name: '陈墨', kind: 'human', isHost: true }, 0),
+    'qa_陈墨.kt'
+  );
+  assert.equal(
+    formatParticipantFilename({ name: '王大爷', kind: 'ai' }, 1),
+    'bot_王大爷.kt'
+  );
+  assert.equal(
+    formatParticipantFilename({ name: '周明', kind: 'human' }, 2),
+    'dev_周明.kt'
+  );
+
+  assert.equal(formatDefectAwardTag('甩锅大师', 0), '[P0-甩锅大师]');
+  assert.equal(formatDefectAwardTag('强行圆场', 1), '[WontFix-强行圆场]');
+  assert.equal(formatDefectAwardTag('[P0-已格式化]', 2), '[P0-已格式化]');
+
+  assert.equal(normalizeRoomCodeInput('room/ab12cd'), 'AB12CD');
+  assert.equal(sanitizeRoomCode('room/ab12cd'), 'AB12CD');
+
+  const fallback = pickLocalRandomTeammate(['老陈', '王大爷'], '林小满');
+  assert.ok(fallback.name && fallback.personality.length >= 10);
+  assert.notEqual(fallback.name, '老陈');
+  assert.notEqual(fallback.name, '王大爷');
+  assert.notEqual(fallback.name, '林小满');
+});
+

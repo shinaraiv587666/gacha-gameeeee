@@ -97,3 +97,16 @@ export async function requestAiFinale(params: {
     turns: params.session.turns as StoryTurn[],
   });
 }
+
+export async function requestAiRandomTeammate(params: {
+  prologue?: string;
+  existingNames?: string[];
+}): Promise<{ name: string; personality: string }> {
+  return postJson<{ name: string; personality: string }>(
+    '/api/ai/random-teammate',
+    {
+      prologue: params.prologue ?? '',
+      existingNames: params.existingNames ?? [],
+    }
+  );
+}

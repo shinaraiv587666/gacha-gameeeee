@@ -231,7 +231,7 @@ ${cardEnforcementRule}
 【系统掷骰结果】
 D20 最终点数：${safeRoll} / 20（判定等级：${tierLabel}；分档：18-20大成功，11-17成功，6-10勉强过关，1-5大失败）
 
-请你作为《骰笔奇谭》的 AI 轻跑团主持人（GM），顺着当前故事的世界观与文风完成本回合裁决，并同时结合最新剧情，为下一回合动态生成 1 张高度贴合本局世界观和画风的新条件卡（建议本张优先类型：${nextCardPreferType === 'event' ? 'event 突发环境事件' : 'keyword 必含关键词卡'}，且不能与当前条件卡重复）。
+请你作为高自由度协作故事引擎的 AI 主持裁判，顺着当前故事的世界观与文风完成本回合裁决，并同时结合最新剧情，为下一回合动态生成 1 张高度贴合本局世界观和画风的新条件卡（建议本张优先类型：${nextCardPreferType === 'event' ? 'event 突发环境事件' : 'keyword 必含关键词卡'}，且不能与当前条件卡重复）。
 严格只输出一个合法 JSON 对象（不要任何 Markdown 解释），包含以下字段：
 {
   "cardIntegrated": ${cardMatched ? 'boolean（自然融入为 true，生硬胡扯为 false）' : 'false（系统硬性判定，必须为 false）'},
@@ -676,7 +676,83 @@ export async function handleAiFinale(
   } catch (err: unknown) {
     return {
       status: 500,
-      body: { error: formatLlmError(err, '结案战报生成失败，请稍后重试。') },
+      body: { error: formatLlmError(err, '复盘报告生成失败，请稍后重试。') },
     };
   }
 }
+
+export function normalizeRandomTeammate(
+  raw: unknown
+): { name: string; personality: string } | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const name = typeof obj.name === 'string' ? obj.name.trim().slice(0, 16) : '';
+  const personality =
+    typeof obj.personality === 'string'
+      ? obj.personality.trim().slice(0, 80)
+      : '';
+  if (name.length < 1 || personality.length < 4) return null;
+  return { name, personality };
+}
+
+export async function handleAiRandomTeammate(
+  payload: Record<string, unknown>
+): Promise<HandlerResult> {
+  try {
+    const prologue =
+      typeof payload.prologue === 'string' ? payload.prologue.trim() : '';
+    const existingNames = Array.isArray(payload.existingNames)
+      ? payload.existingNames
+          .filter((n): n is string => typeof n === 'string' && n.trim().length > 0)
+          .map((n) => n.trim())
+          .slice(0, 24)
+      : [];
+
+    const contextHint = prologue
+      ? `【当前故事开头参考（可贴合此世界观与氛围，也可制造有趣的反差感）】\n${prologue.slice(
+          0,
+          700
+        )}`
+      : '【当前尚未填写故事开头】请完全自由发散脑洞，不局限于程序员风格，古今中外、烟火日常、奇幻脑洞、离谱反差感皆可！';
+
+    const avoidRule =
+      existingNames.length > 0
+        ? `【严禁与以下已有角色重名或雷同】${existingNames.join('、')}`
+        : '';
+
+    const parsed = await generateOpenAICompatJson<Record<string, unknown>>({
+      systemPrompt:
+        '你是极具网感与人物塑造功底的中文角色策划师。你擅长一次性发明有记忆点、接地气或反差萌十足的中文角色名，以及一句鲜活好玩的性格与说话风格设定（不局限于程序员，可以是物业大爷、熬夜架构师、嘴硬江湖郎中、爱记账的猫咖老板等任何好玩人设）。必须严格只输出合法 JSON 对象。',
+      userPrompt: `${contextHint}
+${avoidRule}
+
+请随机生成一个鲜活有趣、让人一眼记住的 AI 协作成员设定（名字 2-5 个中文字，性格人设 14-42 字的一句话，要具体有画面感、拒绝假大空）。
+严格只输出合法 JSON 对象：
+{
+  "name": "有记忆点的中文角色名",
+  "personality": "一句鲜活有趣的性格与说话风格设定"
+}`,
+      temperature: 1.0,
+      maxTokens: 220,
+    });
+
+    const normalized = normalizeRandomTeammate(parsed);
+    if (!normalized) {
+      return {
+        status: 500,
+        body: { error: 'AI 生成角色格式无效，请重试。' },
+      };
+    }
+
+    return {
+      status: 200,
+      body: normalized,
+    };
+  } catch (err: unknown) {
+    return {
+      status: 500,
+      body: { error: formatLlmError(err, 'AI 随机生成队友失败，请稍后重试。') },
+    };
+  }
+}
+

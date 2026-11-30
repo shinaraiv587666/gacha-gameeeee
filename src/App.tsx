@@ -3,8 +3,12 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { BossKeyOverlay } from './components/BossKeyOverlay';
+import { EditorTabBar } from './components/EditorTabBar';
 import { FinaleView } from './components/FinaleView';
+import { IdeSidebar } from './components/IdeSidebar';
+import { IdeStatusBar } from './components/IdeStatusBar';
 import { PlayStage } from './components/PlayStage';
 import { SetupView } from './components/SetupView';
 import { TopBar } from './components/TopBar';
@@ -76,6 +80,13 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
 
+function isEditableElement(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  return target.isContentEditable;
+}
+
 export default function App() {
   const [clientId] = useState<string>(
     () => `cli-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
@@ -95,18 +106,21 @@ export default function App() {
   });
 
   const [activeView, setActiveView] = useState<AppView>('setup');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
+  const [isBossMode, setIsBossMode] = useState<boolean>(false);
+
+  // Default strictly MUTED to avoid office accidents
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(false);
 
   const [onlineCount, setOnlineCount] = useState<number>(1);
   const [isJoiningRoom, setIsJoiningRoom] = useState<boolean>(false);
   const [joinRoomError, setJoinRoomError] = useState<string>('');
-  const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
   const [isResolving, setIsResolving] = useState<boolean>(false);
   const [isPolishing, setIsPolishing] = useState<boolean>(false);
   const [isRedrawingCard, setIsRedrawingCard] = useState<boolean>(false);
   const [isGeneratingFinale, setIsGeneratingFinale] = useState<boolean>(false);
   const [pendingResolution, setPendingResolution] =
     useState<PendingResolution | null>(null);
-  const [critFailPulseId, setCritFailPulseId] = useState<number>(0);
   const [statusMessage, setStatusMessage] = useState<string>('');
   const [errorMessage, setErrorMessage] = useState<string>('');
   const [finaleError, setFinaleError] = useState<string>('');
@@ -114,8 +128,64 @@ export default function App() {
   const soundEnabledRef = useRef<boolean>(soundEnabled);
   soundEnabledRef.current = soundEnabled;
 
+  const isBossModeRef = useRef<boolean>(isBossMode);
+  isBossModeRef.current = isBossMode;
+
+  const lastEscTimeRef = useRef<number>(0);
   const roomVersionRef = useRef<number>(0);
+  const registeredRoomsRef = useRef<Set<string>>(new Set());
+  const syncQueueRef = useRef<Promise<unknown>>(Promise.resolve());
   const activeRoomCode = session?.roomCode ?? null;
+
+  const enqueueSync = useCallback(<T,>(task: () => Promise<T>): Promise<T> => {
+    const next = syncQueueRef.current.then(task, task);
+    syncQueueRef.current = next.catch(() => {});
+    return next;
+  }, []);
+
+  // Sync realistic document.title with active file / boss mode
+  useEffect(() => {
+    if (isBossMode) {
+      document.title = 'app-core — NetworkSyncRepository.kt [Android Studio]';
+      return;
+    }
+    if (activeView === 'finale') {
+      document.title = 'app-core — AuditReport.md [Android Studio]';
+    } else if (activeView === 'setup') {
+      document.title = 'app-core — StorySession.kt [Android Studio]';
+    } else {
+      document.title = 'app-core — StorySession.kt [Android Studio]';
+    }
+  }, [activeView, isBossMode]);
+
+  // Global Boss Key listener: Alt+B anywhere, OR rapid double-Esc when not editing text (and double-Esc while in Boss Mode)
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.altKey && (e.key.toLowerCase() === 'b' || e.code === 'KeyB')) {
+        e.preventDefault();
+        setIsBossMode((prev) => !prev);
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        if (!isBossModeRef.current && isEditableElement(e.target)) {
+          lastEscTimeRef.current = 0;
+          return;
+        }
+        const now = Date.now();
+        if (now - lastEscTimeRef.current <= 420) {
+          e.preventDefault();
+          lastEscTimeRef.current = 0;
+          setIsBossMode((prev) => !prev);
+        } else {
+          lastEscTimeRef.current = now;
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
 
   useEffect(() => {
     if (session) {
@@ -127,14 +197,16 @@ export default function App() {
     }
   }, [session]);
 
-  // Register room on server & subscribe to real-time updates (Supabase Realtime or WS)
+  // Register room on server (once per room) & subscribe to real-time updates (Supabase Realtime or WS)
   useEffect(() => {
     if (!activeRoomCode || !session) return;
 
-    if (roomVersionRef.current === 0) {
-      void createSyncedRoom(session)
+    if (!registeredRoomsRef.current.has(activeRoomCode)) {
+      registeredRoomsRef.current.add(activeRoomCode);
+      const initialSnapshot = session;
+      void enqueueSync(() => createSyncedRoom(initialSnapshot))
         .then((res) => {
-          roomVersionRef.current = res.version;
+          roomVersionRef.current = Math.max(roomVersionRef.current, res.version);
           if (typeof res.onlineCount === 'number') {
             setOnlineCount(res.onlineCount);
           }
@@ -146,7 +218,7 @@ export default function App() {
 
     const unsubscribe = subscribeToRoom(activeRoomCode, clientId, {
       onRemoteSession: (remoteSession, version) => {
-        if (version < roomVersionRef.current) return;
+        if (version <= roomVersionRef.current) return;
         roomVersionRef.current = version;
         setSession((prev) => {
           if (!prev) return remoteSession;
@@ -171,22 +243,27 @@ export default function App() {
     return () => {
       unsubscribe();
     };
-  }, [activeRoomCode, clientId]);
+  }, [activeRoomCode, clientId, enqueueSync]);
 
-  const commitAndSyncSession = (nextSession: StorySession) => {
-    setSession(nextSession);
-    void pushSyncedRoomState(
-      nextSession.roomCode,
-      nextSession,
-      roomVersionRef.current
-    )
-      .then((res) => {
-        roomVersionRef.current = res.version;
-      })
-      .catch(() => {
-        // Keep local optimistic update if transient network drop occurs
-      });
-  };
+  const commitAndSyncSession = useCallback(
+    (nextSession: StorySession) => {
+      setSession(nextSession);
+      void enqueueSync(() =>
+        pushSyncedRoomState(
+          nextSession.roomCode,
+          nextSession,
+          roomVersionRef.current
+        )
+      )
+        .then((res) => {
+          roomVersionRef.current = Math.max(roomVersionRef.current, res.version);
+        })
+        .catch(() => {
+          // Keep optimistic local update if transient network drop occurs
+        });
+    },
+    [enqueueSync]
+  );
 
   const handleStartStory = (config: {
     title: string;
@@ -222,20 +299,20 @@ export default function App() {
     };
 
     roomVersionRef.current = 0;
+    registeredRoomsRef.current.add(createdRoomCode);
     setSession(newSession);
     setRoomCode(generateRoomCode());
     setErrorMessage('');
     setFinaleError('');
     setActiveView('stage');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
 
-    void createSyncedRoom(newSession)
+    void enqueueSync(() => createSyncedRoom(newSession))
       .then((res) => {
-        roomVersionRef.current = res.version;
+        roomVersionRef.current = Math.max(roomVersionRef.current, res.version);
       })
       .catch(() => {});
 
-    // Proactively request an AI-crafted first card tailored to the host's opening
+    // Proactively request an AI-crafted first card tailored to the opening
     void requestAiConditionCard({
       session: newSession,
       excludePrompts: [card.prompt],
@@ -256,13 +333,15 @@ export default function App() {
             activeCard: aiCard,
             usedCardIds: [...prev.usedCardIds, aiCard.id],
           };
-          void pushSyncedRoomState(
-            upgraded.roomCode,
-            upgraded,
-            roomVersionRef.current
+          void enqueueSync(() =>
+            pushSyncedRoomState(
+              upgraded.roomCode,
+              upgraded,
+              roomVersionRef.current
+            )
           )
             .then((r) => {
-              roomVersionRef.current = r.version;
+              roomVersionRef.current = Math.max(roomVersionRef.current, r.version);
             })
             .catch(() => {});
           return upgraded;
@@ -290,10 +369,9 @@ export default function App() {
       setErrorMessage('');
       setFinaleError('');
       setActiveView('stage');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err: unknown) {
       setJoinRoomError(
-        err instanceof Error ? err.message : '加入房间失败，请核对房间号。'
+        err instanceof Error ? err.message : '加入分支会话失败，请核对分支号。'
       );
     } finally {
       setIsJoiningRoom(false);
@@ -305,10 +383,11 @@ export default function App() {
     playSoftClick(soundEnabled);
     const writer = session.participants[session.currentTurnIndex];
     if (!writer) return;
+    const targetCode = session.roomCode;
 
-    void acquireSyncedTurnLock(session.roomCode, writer.id)
+    void enqueueSync(() => acquireSyncedTurnLock(targetCode, writer.id))
       .then((res) => {
-        roomVersionRef.current = res.version;
+        roomVersionRef.current = Math.max(roomVersionRef.current, res.version);
         setSession((prev) =>
           prev
             ? {
@@ -320,7 +399,7 @@ export default function App() {
       })
       .catch((err: unknown) => {
         setErrorMessage(
-          err instanceof Error ? err.message : '当前回合已被其他玩家锁定。'
+          err instanceof Error ? err.message : '当前回合已被其他成员锁定。'
         );
       });
   };
@@ -333,10 +412,11 @@ export default function App() {
     );
     const actorId = activeViewer?.id ?? session.lockedById ?? '';
     const isHost = activeViewer?.isHost === true;
+    const targetCode = session.roomCode;
 
-    void releaseSyncedTurnLock(session.roomCode, actorId, isHost)
+    void enqueueSync(() => releaseSyncedTurnLock(targetCode, actorId, isHost))
       .then((res) => {
-        roomVersionRef.current = res.version;
+        roomVersionRef.current = Math.max(roomVersionRef.current, res.version);
         setSession((prev) =>
           prev
             ? {
@@ -348,7 +428,7 @@ export default function App() {
       })
       .catch((err: unknown) => {
         setErrorMessage(
-          err instanceof Error ? err.message : '无法收回接力棒。'
+          err instanceof Error ? err.message : '无法释放当前锁。'
         );
       });
   };
@@ -374,7 +454,6 @@ export default function App() {
         });
       })
       .catch(() => {
-        // Fallback to universal genre-agnostic card pool if AI is transiently unavailable
         const { card, nextUsedIds } = drawConditionCard(
           UNIVERSAL_CONDITION_CARD_DECK,
           snapshot.usedCardIds
@@ -466,7 +545,8 @@ export default function App() {
         apiDone = true;
       });
 
-    const decelerationSteps = [55, 60, 68, 78, 92, 110, 135, 165, 200, 227];
+    // Restrained rolling cadence for Logcat D20 evaluation
+    const decelerationSteps = [50, 60, 75, 95, 120, 155, 190];
     for (let i = 0; i < decelerationSteps.length; i += 1) {
       if (apiError) break;
       const ratio = i / (decelerationSteps.length - 1);
@@ -490,7 +570,7 @@ export default function App() {
       setErrorMessage(
         apiError instanceof Error
           ? apiError.message
-          : 'AI 跑团主持判定失败，请稍后重试。'
+          : 'DiceEngine 校验失败，请稍后重试。'
       );
       return false;
     }
@@ -508,16 +588,13 @@ export default function App() {
         : null
     );
     playDiceRollSound(gmOutcome.tier, soundEnabledRef.current);
-    if (gmOutcome.tier === 'crit_fail') {
-      setCritFailPulseId((n) => n + 1);
-    }
 
-    await sleep(400);
+    await sleep(320);
 
     setPendingResolution((prev) =>
       prev ? { ...prev, phase: 'revealing' } : null
     );
-    await sleep(260);
+    await sleep(200);
 
     const newTurn: StoryTurn = {
       id: `turn-${Date.now()}`,
@@ -539,7 +616,6 @@ export default function App() {
       activeSession.currentTurnIndex
     );
 
-    // Prefer the AI-generated story-tailored nextCard; fallback to universal deck
     let nextCard = gmOutcome.nextCard;
     let nextUsedIds = activeSession.usedCardIds;
     if (nextCard) {
@@ -606,8 +682,8 @@ export default function App() {
     setErrorMessage('');
     const msg =
       mode === 'stand_in'
-        ? `正在呼叫 AI 替「${writer.name}」续写补位…`
-        : `AI 队友「${writer.name}」正在构思行动…`;
+        ? `> Auto-Complete: 正在替「${writer.name}」自动补全本段…`
+        : `> MockBot: 「${writer.name}」正在生成下一段提交…`;
     setStatusMessage(msg);
     setPendingResolution({
       id: `gen-${Date.now()}`,
@@ -631,7 +707,7 @@ export default function App() {
         conditionCard: session.activeCard,
       });
       if (!actionText.trim()) {
-        throw new Error('AI 未能生成有效行动文本，请重试。');
+        throw new Error('Auto-Complete 未生成有效内容，请重试。');
       }
       await resolveAndCommitTurn({
         activeSession: session,
@@ -643,7 +719,7 @@ export default function App() {
     } catch (err: unknown) {
       setPendingResolution(null);
       setErrorMessage(
-        err instanceof Error ? err.message : 'AI 续写补位失败，请重试。'
+        err instanceof Error ? err.message : 'Auto-Complete 执行失败，请重试。'
       );
     } finally {
       setIsResolving(false);
@@ -680,7 +756,7 @@ export default function App() {
       participantId
     );
     if (!result.removed) {
-      setErrorMessage(result.reason || '无法移出该成员');
+      setErrorMessage(result.reason || '无法移除该成员');
       return;
     }
     playSoftClick(soundEnabled);
@@ -697,6 +773,15 @@ export default function App() {
         session.lockedById === participantId ? false : session.isTurnLocked,
       lockedById:
         session.lockedById === participantId ? null : session.lockedById,
+    });
+  };
+
+  const handleAddAiTeammateMidSession = (aiParticipant: Participant) => {
+    if (!session) return;
+    playSoftClick(soundEnabled);
+    commitAndSyncSession({
+      ...session,
+      participants: [...session.participants, aiParticipant],
     });
   };
 
@@ -724,7 +809,7 @@ export default function App() {
       setFinaleError(
         err instanceof Error
           ? err.message
-          : 'AI 结案战报生成失败，请检查网络连接后重试。'
+          : 'AuditReport.md 生成失败，请检查网络连接后重试。'
       );
     } finally {
       setIsGeneratingFinale(false);
@@ -735,7 +820,6 @@ export default function App() {
     if (!session) return;
     playSoftClick(soundEnabled);
     setActiveView('finale');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
     if (!session.finale) {
       void generateFinaleReport(session);
     }
@@ -748,106 +832,126 @@ export default function App() {
     if (view === 'finale' && session && !session.finale && !isGeneratingFinale) {
       void generateFinaleReport(session);
     }
-    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleTopPrimaryAction = () => {
-    if (activeView === 'setup') {
-      if (session) {
-        setActiveView('stage');
-      }
-    } else if (activeView === 'stage') {
-      handleFinishStory();
+  const handleToolbarRunAutoComplete = () => {
+    if (!session || activeView !== 'stage' || isResolving) return;
+    const currentWriter = session.participants[session.currentTurnIndex];
+    if (!currentWriter) return;
+    if (currentWriter.kind === 'ai') {
+      void handleTriggerAiTurn('teammate');
     } else {
-      setActiveView('setup');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      void handleTriggerAiTurn('stand_in');
     }
   };
 
-  const primaryLabel =
-    activeView === 'setup'
-      ? session
-        ? '回到房间'
-        : undefined
-      : activeView === 'stage'
-      ? '完结颁奖'
-      : '新开一局';
-
-  const isStageView = activeView === 'stage' && Boolean(session);
+  const activeCodeForBar = session?.roomCode ?? roomCode;
+  const statusBranch = session ? `room/${session.roomCode}` : 'main';
 
   return (
-    <div
-      className={`${
-        isStageView ? 'h-screen overflow-hidden' : 'min-h-screen'
-      } flex flex-col bg-[#0F1115] text-[#E6E8EE]`}
-    >
+    <div className="h-screen overflow-hidden flex flex-col bg-[#1E1F22] text-[#BCBEC4]">
+      {/* Top 40px Android Studio Toolbar */}
       <TopBar
         activeView={activeView}
+        roomCode={activeCodeForBar}
         hasActiveSession={Boolean(session)}
-        hasFinale={Boolean(session?.finale)}
+        sidebarCollapsed={sidebarCollapsed}
+        soundEnabled={soundEnabled}
+        isResolving={isResolving}
+        canRunAutoComplete={activeView === 'stage' && Boolean(session)}
+        onToggleSidebar={() => setSidebarCollapsed((c) => !c)}
         onNavigate={handleNavigate}
-        onPrimaryAction={handleTopPrimaryAction}
-        primaryLabel={primaryLabel}
+        onRunAutoComplete={handleToolbarRunAutoComplete}
+        onExportQaReport={handleFinishStory}
+        onToggleSound={() => setSoundEnabled((prev) => !prev)}
+        onToggleBossKey={() => setIsBossMode((prev) => !prev)}
       />
 
-      <div
-        className={
-          isStageView
-            ? 'flex-1 min-h-0 flex flex-col overflow-hidden'
-            : 'flex-1 flex flex-col justify-center'
-        }
-      >
-        {activeView === 'setup' && (
-          <SetupView
-            roomCode={roomCode}
-            initialJoinCode={initialJoinCode}
-            isJoiningRoom={isJoiningRoom}
-            joinRoomError={joinRoomError}
-            onStartStory={handleStartStory}
-            onJoinRoom={handleJoinRoom}
-          />
-        )}
+      {/* Main Workspace: Collapsible Project Tree + Central Editor */}
+      <div className="flex-1 min-h-0 flex overflow-hidden">
+        <IdeSidebar
+          collapsed={sidebarCollapsed}
+          session={session}
+          onlineCount={onlineCount}
+          isResolving={isResolving}
+          onReleaseLock={handleReleaseLock}
+          onSkipTurn={handleSkipTurn}
+          onKickParticipant={handleKickParticipant}
+          onSwitchViewer={handleSwitchViewer}
+          onAddAiTeammate={handleAddAiTeammateMidSession}
+        />
 
-        {activeView === 'stage' && session && (
-          <PlayStage
-            session={session}
-            onlineCount={onlineCount}
-            soundEnabled={soundEnabled}
-            isResolving={isResolving}
-            isPolishing={isPolishing}
-            isRedrawingCard={isRedrawingCard}
-            pendingResolution={pendingResolution}
-            critFailPulseId={critFailPulseId}
-            statusMessage={statusMessage}
-            errorMessage={errorMessage}
-            onToggleSound={() => setSoundEnabled((prev) => !prev)}
-            onClearError={() => setErrorMessage('')}
-            onAcquireLock={handleAcquireLock}
-            onReleaseLock={handleReleaseLock}
-            onRedrawCard={handleRedrawCard}
-            onPolishDraft={handlePolishDraft}
-            onSubmitTurn={handleSubmitTurn}
-            onTriggerAiTeammate={() => handleTriggerAiTurn('teammate')}
-            onTriggerAiStandIn={() => handleTriggerAiTurn('stand_in')}
-            onSkipTurn={handleSkipTurn}
-            onKickParticipant={handleKickParticipant}
-            onSwitchViewer={handleSwitchViewer}
-            onDismissEndingSuggestion={handleDismissEndingSuggestion}
-            onFinishStory={handleFinishStory}
+        <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
+          <EditorTabBar
+            activeView={activeView}
+            hasActiveSession={Boolean(session)}
+            hasFinale={Boolean(session?.finale)}
+            onNavigate={handleNavigate}
           />
-        )}
 
-        {activeView === 'finale' && session && (
-          <FinaleView
-            session={session}
-            isGenerating={isGeneratingFinale}
-            errorMessage={finaleError}
-            onRegenerateFinale={() => void generateFinaleReport(session)}
-            onReturnToStage={() => setActiveView('stage')}
-            onStartNewGame={() => setActiveView('setup')}
-          />
-        )}
+          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+            {activeView === 'setup' && (
+              <SetupView
+                roomCode={roomCode}
+                initialJoinCode={initialJoinCode}
+                isJoiningRoom={isJoiningRoom}
+                joinRoomError={joinRoomError}
+                onStartStory={handleStartStory}
+                onJoinRoom={handleJoinRoom}
+              />
+            )}
+
+            {activeView === 'stage' && session && (
+              <PlayStage
+                session={session}
+                soundEnabled={soundEnabled}
+                isResolving={isResolving}
+                isPolishing={isPolishing}
+                isRedrawingCard={isRedrawingCard}
+                pendingResolution={pendingResolution}
+                statusMessage={statusMessage}
+                errorMessage={errorMessage}
+                onClearError={() => setErrorMessage('')}
+                onAcquireLock={handleAcquireLock}
+                onReleaseLock={handleReleaseLock}
+                onRedrawCard={handleRedrawCard}
+                onPolishDraft={handlePolishDraft}
+                onSubmitTurn={handleSubmitTurn}
+                onTriggerAiTeammate={() => handleTriggerAiTurn('teammate')}
+                onTriggerAiStandIn={() => handleTriggerAiTurn('stand_in')}
+                onSkipTurn={handleSkipTurn}
+                onDismissEndingSuggestion={handleDismissEndingSuggestion}
+                onFinishStory={handleFinishStory}
+              />
+            )}
+
+            {activeView === 'finale' && session && (
+              <FinaleView
+                session={session}
+                isGenerating={isGeneratingFinale}
+                errorMessage={finaleError}
+                onRegenerateFinale={() => void generateFinaleReport(session)}
+                onReturnToStage={() => setActiveView('stage')}
+                onStartNewGame={() => setActiveView('setup')}
+              />
+            )}
+          </div>
+        </div>
       </div>
+
+      {/* Bottom 22px IDE Status Bar */}
+      <IdeStatusBar
+        branchName={statusBranch}
+        onlineCount={onlineCount}
+        hasActiveSession={Boolean(session)}
+        onTriggerBossKey={() => setIsBossMode((prev) => !prev)}
+      />
+
+      {/* Instant Boss Key Camouflage Overlay (keeps underlying draft state mounted) */}
+      <BossKeyOverlay
+        visible={isBossMode}
+        onExit={() => setIsBossMode(false)}
+      />
     </div>
   );
 }

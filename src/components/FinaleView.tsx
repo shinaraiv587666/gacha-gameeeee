@@ -1,16 +1,17 @@
 import { useState } from 'react';
 import {
   ArrowLeft,
-  BookOpen,
   Check,
   Copy,
   Download,
+  FileCode2,
+  FileText,
   RefreshCw,
-  Trophy,
 } from 'lucide-react';
 import { computeSessionStats, exportNovelText } from '../game/engine';
-import { downloadAwardCardPng } from '../utils/shareCardCanvas';
 import type { StorySession } from '../types/story';
+import { formatDefectAwardTag } from '../utils/ideFormat';
+import { downloadAwardCardPng } from '../utils/shareCardCanvas';
 
 interface FinaleViewProps {
   session: StorySession;
@@ -29,8 +30,8 @@ export function FinaleView({
   onReturnToStage,
   onStartNewGame,
 }: FinaleViewProps) {
-  const [activeTab, setActiveTab] = useState<'awards' | 'reader'>('awards');
-  const [includeGmInReader, setIncludeGmInReader] = useState<boolean>(false);
+  const [activeTab, setActiveTab] = useState<'report' | 'transcript'>('report');
+  const [includeEngineLogs, setIncludeEngineLogs] = useState<boolean>(false);
   const [selectedParticipantId, setSelectedParticipantId] = useState<string>(
     session.participants[0]?.id ?? ''
   );
@@ -39,34 +40,37 @@ export function FinaleView({
   const finale = session.finale;
   const stats = computeSessionStats(session.prologue, session.turns);
 
+  const selectedIndex = Math.max(
+    0,
+    finale?.awards.findIndex((a) => a.participantId === selectedParticipantId) ?? 0
+  );
   const selectedAward =
-    finale?.awards.find((a) => a.participantId === selectedParticipantId) ??
-    finale?.awards[0] ??
-    null;
+    finale?.awards[selectedIndex] ?? finale?.awards[0] ?? null;
 
   const handleExportTxt = () => {
-    const content = exportNovelText(session, includeGmInReader);
+    const content = exportNovelText(session, includeEngineLogs);
     const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${finale?.absurdTitle || session.title}.txt`;
+    a.download = `${finale?.absurdTitle || session.title}_transcript.txt`;
     a.click();
     URL.revokeObjectURL(url);
   };
 
   const handleCopyCardCopy = () => {
     if (!finale || !selectedAward) return;
+    const bugTag = formatDefectAwardTag(selectedAward.awardTitle, selectedIndex);
     const text = [
-      `【骰笔奇谭 · 暗夜结案战报】`,
-      `新书名：《${finale.absurdTitle}》`,
-      `${selectedAward.participantName} 获得专属称号：「${selectedAward.awardTitle}」`,
-      `毒舌评语：${selectedAward.roastCommentary}`,
-      `名场面：“${selectedAward.highlightQuote}”`,
+      `[app-core :: AuditReport.md]`,
+      `Release Alias: ${finale.absurdTitle}`,
+      `Assignee: ${selectedAward.participantName} -> ${bugTag}`,
+      `QA Review: ${selectedAward.roastCommentary}`,
+      `Evidence: “${selectedAward.highlightQuote}”`,
     ].join('\n');
     navigator.clipboard?.writeText(text).catch(() => {});
     setCopiedCardText(true);
-    setTimeout(() => setCopiedCardText(false), 1800);
+    window.setTimeout(() => setCopiedCardText(false), 1800);
   };
 
   const handleDownloadCard = () => {
@@ -74,463 +78,485 @@ export function FinaleView({
     downloadAwardCardPng(
       finale,
       selectedAward,
-      session.genreName,
+      selectedIndex,
+      session.roomCode,
       stats.turnCount
     );
   };
 
   return (
-    <main className="max-w-[1160px] mx-auto px-4 sm:px-6 py-8 sm:py-10 space-y-8">
-      {/* Top Toolbar & Mode Tabs */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/[0.08] pb-5">
-        <div className="flex items-center gap-1 p-1 bg-[#161920] border border-white/[0.08] rounded-lg self-start">
-          <button
-            type="button"
-            onClick={() => setActiveTab('awards')}
-            className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-              activeTab === 'awards'
-                ? 'bg-amber-400 text-[#0F1115]'
-                : 'text-[#98A0B0] hover:text-white'
-            }`}
-          >
-            <Trophy className="w-3.5 h-3.5" />
-            结案颁奖礼与战报卡片
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('reader')}
-            className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-              activeTab === 'reader'
-                ? 'bg-amber-400 text-[#0F1115]'
-                : 'text-[#98A0B0] hover:text-white'
-            }`}
-          >
-            <BookOpen className="w-3.5 h-3.5" />
-            完整小说阅读模式
-          </button>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            onClick={onReturnToStage}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#E6E8EE] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.12] rounded-md whitespace-nowrap cursor-pointer"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            返回舞台继续加更
-          </button>
-          <button
-            type="button"
-            onClick={onStartNewGame}
-            className="px-4 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-500 rounded-md whitespace-nowrap cursor-pointer"
-          >
-            新开一局
-          </button>
-        </div>
-      </div>
-
-      {/* Tab 1: Awards Ceremony & Shareable Card */}
-      {activeTab === 'awards' && (
-        <div className="space-y-10">
-          {isGenerating ? (
-            <div className="bg-[#161920] border border-white/[0.08] rounded-xl p-12 text-center space-y-3">
-              <p className="font-editorial text-2xl font-bold text-[#F3F4F6]">
-                AI 主持人正在通读全文，筹备暗夜离谱颁奖礼…
-              </p>
-              <p className="text-sm text-[#8E96A6]">
-                正在提炼全员翻车名场面、起离谱新书名并撰写毒舌评语
-              </p>
-            </div>
-          ) : errorMessage ? (
-            <div
-              role="alert"
-              className="bg-[#18141A] border border-rose-500/40 rounded-xl p-8 space-y-4"
+    <main className="flex-1 min-h-0 overflow-y-auto ide-scroll bg-[#1E1F22] px-4 sm:px-6 py-5">
+      <div className="max-w-[1080px] mx-auto space-y-5">
+        {/* Sub-Toolbar */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#393B40]">
+          <div className="flex items-center gap-1 p-0.5 bg-[#2B2D30] border border-[#393B40] rounded">
+            <button
+              type="button"
+              onClick={() => setActiveTab('report')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono rounded transition-colors whitespace-nowrap cursor-pointer ${
+                activeTab === 'report'
+                  ? 'bg-[#2E436E] text-[#DFE1E5]'
+                  : 'text-[#9DA0A8] hover:text-[#DFE1E5]'
+              }`}
             >
-              <p className="font-editorial text-xl font-bold text-rose-400">
-                结案战报生成暂时受阻
-              </p>
-              <p className="text-sm text-[#C5CBD6]">{errorMessage}</p>
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={onRegenerateFinale}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-rose-600 hover:bg-rose-500 rounded-md cursor-pointer"
-                >
-                  <RefreshCw className="w-4 h-4" />
-                  重新生成结案战报
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('reader')}
-                  className="px-4 py-2 text-sm font-medium text-[#E6E8EE] bg-white/[0.06] border border-white/[0.12] rounded-md cursor-pointer"
-                >
-                  先看完整小说阅读模式
-                </button>
+              <FileText className="w-3.5 h-3.5 text-[#6AAB73]" />
+              <span>AuditReport.md (验收复盘)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('transcript')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono rounded transition-colors whitespace-nowrap cursor-pointer ${
+                activeTab === 'transcript'
+                  ? 'bg-[#2E436E] text-[#DFE1E5]'
+                  : 'text-[#9DA0A8] hover:text-[#DFE1E5]'
+              }`}
+            >
+              <FileCode2 className="w-3.5 h-3.5 text-[#56A8F5]" />
+              <span>StoryTranscript.txt (全文归档)</span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onReturnToStage}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono text-[#BCBEC4] bg-[#2B2D30] hover:bg-[#35373B] border border-[#393B40] rounded whitespace-nowrap cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Back to StorySession.kt</span>
+            </button>
+            <button
+              type="button"
+              onClick={onStartNewGame}
+              className="px-3.5 py-1.5 text-xs font-mono font-semibold text-[#1E1F22] bg-[#6AAB73] hover:bg-[#5E9B67] rounded whitespace-nowrap cursor-pointer"
+            >
+              New Session
+            </button>
+          </div>
+        </div>
+
+        {/* Tab 1: QA Audit & Code Review Report */}
+        {activeTab === 'report' && (
+          <div className="space-y-5">
+            {isGenerating ? (
+              <div className="bg-[#2B2D30] border border-[#393B40] rounded-md p-10 text-center space-y-2">
+                <p className="font-mono text-sm font-semibold text-[#DFE1E5]">
+                  &gt; Task :app-core:generateAuditReport RUNNING...
+                </p>
+                <p className="text-xs text-[#868A91]">
+                  正在扫描全量提交记录，提炼翻车现场、缺陷标签与代码复盘毒舌评语…
+                </p>
               </div>
-            </div>
-          ) : !finale ? (
-            <div className="bg-[#161920] border border-white/[0.08] rounded-xl p-10 text-center space-y-4">
-              <h1 className="font-editorial text-2xl font-bold text-[#F3F4F6]">
-                尚未生成本局结案战报
-              </h1>
-              <p className="text-sm text-[#8E96A6]">
-                点击下方按钮，让 AI 通读全部 {stats.turnCount} 个回合，颁发专属搞笑称号与离谱新书名。
-              </p>
-              <button
-                type="button"
-                onClick={onRegenerateFinale}
-                className="px-6 py-2.5 text-sm font-semibold text-white bg-rose-600 hover:bg-rose-500 rounded-md cursor-pointer"
+            ) : errorMessage ? (
+              <div
+                role="alert"
+                className="bg-[#2B2D30] border border-[#F75464]/50 rounded-md p-6 space-y-3"
               >
-                立即生成 AI 离谱颁奖礼
-              </button>
-            </div>
-          ) : (
-            <>
-              {/* Grand Book Finale Header */}
-              <section className="bg-[#161920] border border-white/[0.08] rounded-xl p-7 sm:p-10 space-y-6">
-                <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-[#8E96A6]">
-                  <span>
-                    结案官方重命名 · 原暂定名《{session.title}》 · {session.genreName}
-                  </span>
+                <p className="font-mono text-sm font-semibold text-[#F75464]">
+                  E/AuditReport: 验收复盘报告生成失败
+                </p>
+                <p className="text-xs text-[#BCBEC4]">{errorMessage}</p>
+                <div className="flex items-center gap-2.5">
                   <button
                     type="button"
                     onClick={onRegenerateFinale}
-                    className="inline-flex items-center gap-1 text-[#98A0B0] hover:text-amber-400 cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-mono font-semibold text-[#DFE1E5] bg-[#2E436E] hover:bg-[#365184] border border-[#45639E] rounded cursor-pointer"
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
-                    换一版毒舌颁奖词
+                    <span>Retry Build</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('transcript')}
+                    className="px-3.5 py-1.5 text-xs font-mono text-[#BCBEC4] bg-[#1E1F22] border border-[#393B40] rounded cursor-pointer"
+                  >
+                    查看全文归档
+                  </button>
+                </div>
+              </div>
+            ) : !finale ? (
+              <div className="bg-[#2B2D30] border border-[#393B40] rounded-md p-8 text-center space-y-3">
+                <h1 className="font-mono text-base font-semibold text-[#DFE1E5]">
+                  AuditReport.md 尚未生成
+                </h1>
+                <p className="text-xs text-[#868A91]">
+                  点击下方按钮，基于全部 {stats.turnCount} 条流转记录生成测试验收与代码复盘报告。
+                </p>
+                <button
+                  type="button"
+                  onClick={onRegenerateFinale}
+                  className="px-4 py-2 text-xs font-mono font-semibold text-[#1E1F22] bg-[#6AAB73] hover:bg-[#5E9B67] rounded cursor-pointer"
+                >
+                  Export QA Report
+                </button>
+              </div>
+            ) : (
+              <>
+                {/* Report Summary Header Card */}
+                <section className="bg-[#2B2D30] border border-[#393B40] rounded-md p-5 sm:p-6 space-y-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-[#868A91] border-b border-[#393B40] pb-3">
+                    <span>
+                      # 测试验收与代码复盘报告 · branch: room/{session.roomCode} · 原标题《{session.title}》
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onRegenerateFinale}
+                      className="inline-flex items-center gap-1 text-[#56A8F5] hover:text-[#7BBBF7] cursor-pointer whitespace-nowrap"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      <span>Re-run Audit</span>
+                    </button>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-mono text-[#6AAB73]">
+                      RELEASE_SUMMARY_TITLE
+                    </div>
+                    <h1 className="text-2xl sm:text-3xl font-bold text-[#DFE1E5] tracking-tight">
+                      《{finale.absurdTitle}》
+                    </h1>
+                    <p className="text-sm text-[#E0AF68] font-medium">
+                      // {finale.subtitle}
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 pt-4 border-t border-[#393B40]">
+                    <div className="lg:col-span-8 space-y-2">
+                      <p className="text-[11px] font-mono uppercase tracking-wider text-[#868A91]">
+                        ## 迭代剧情复盘摘要
+                      </p>
+                      <p className="text-[14px] leading-[1.85] text-[#DFE1E5]">
+                        {finale.plotSummary}
+                      </p>
+                      <p className="text-xs font-mono text-[#868A91] pt-1">
+                        &gt; Climax Checkpoint: {finale.climaxNote}
+                      </p>
+                    </div>
+
+                    <div className="lg:col-span-4 grid grid-cols-2 gap-3 border-t lg:border-t-0 lg:border-l border-[#393B40] pt-4 lg:pt-0 lg:pl-5 content-start">
+                      <div className="rounded bg-[#1E1F22] border border-[#393B40] p-2.5">
+                        <p className="text-[11px] font-mono text-[#868A91]">Commits</p>
+                        <p className="font-mono text-xl font-semibold text-[#DFE1E5] tabular-nums">
+                          {stats.turnCount}
+                        </p>
+                      </div>
+                      <div className="rounded bg-[#1E1F22] border border-[#393B40] p-2.5">
+                        <p className="text-[11px] font-mono text-[#868A91]">Chars</p>
+                        <p className="font-mono text-xl font-semibold text-[#DFE1E5] tabular-nums">
+                          {stats.totalWords}
+                        </p>
+                      </div>
+                      <div className="rounded bg-[#1E1F22] border border-[#393B40] p-2.5">
+                        <p className="text-[11px] font-mono text-[#868A91]">Avg D20</p>
+                        <p className="font-mono text-xl font-semibold text-[#6AAB73] tabular-nums">
+                          {stats.averageRoll ?? '—'}
+                        </p>
+                      </div>
+                      <div className="rounded bg-[#1E1F22] border border-[#393B40] p-2.5">
+                        <p className="text-[11px] font-mono text-[#868A91]">P0 Crashes</p>
+                        <p className="font-mono text-xl font-semibold text-[#F75464] tabular-nums">
+                          {stats.critFailCount}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Iconic Quotes as Log Snippets */}
+                  {finale.iconicQuotes.length > 0 && (
+                    <div className="pt-4 border-t border-[#393B40] space-y-2.5">
+                      <p className="text-[11px] font-mono uppercase tracking-wider text-[#868A91]">
+                        ## 关键日志摘录 (Highlighted Snippets)
+                      </p>
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                        {finale.iconicQuotes.map((q, idx) => (
+                          <blockquote
+                            key={`${q.speaker}-${idx}`}
+                            className="rounded bg-[#1E1F22] border border-[#393B40] p-3.5 space-y-1.5"
+                          >
+                            <p className="text-xs leading-relaxed text-[#DFE1E5]">
+                              “{q.quote}”
+                            </p>
+                            <footer className="text-[11px] font-mono text-[#868A91]">
+                              // {q.speaker} · {q.context}
+                            </footer>
+                          </blockquote>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </section>
+
+                {/* Member Defect Tags Table + Exportable Darcula QA Card */}
+                <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                  <div className="lg:col-span-7 space-y-3">
+                    <div>
+                      <h2 className="font-mono text-sm font-semibold text-[#DFE1E5]">
+                        ## 成员缺陷标签与复盘评定 (QA Defect Tags)
+                      </h2>
+                      <p className="text-xs text-[#868A91] mt-0.5">
+                        点击任意成员行，右侧同步切换可导出的个人 QA 复盘报告卡片。
+                      </p>
+                    </div>
+
+                    <div className="space-y-2.5">
+                      {finale.awards.map((award, idx) => {
+                        const isSelected =
+                          selectedAward?.participantId === award.participantId;
+                        const defectTag = formatDefectAwardTag(
+                          award.awardTitle,
+                          idx
+                        );
+                        const isCriticalTag = defectTag.startsWith('[P0-');
+                        const isWarnTag =
+                          defectTag.startsWith('[WontFix-') ||
+                          defectTag.startsWith('[P1-');
+
+                        return (
+                          <button
+                            key={award.participantId}
+                            type="button"
+                            data-testid={`award-row-${idx}`}
+                            onClick={() =>
+                              setSelectedParticipantId(award.participantId)
+                            }
+                            className={`w-full text-left bg-[#2B2D30] rounded-md p-4 transition-colors cursor-pointer space-y-2 ${
+                              isSelected
+                                ? 'border border-[#3574F0] bg-[#262D3B]'
+                                : 'border border-[#393B40] hover:border-[#565A62]'
+                            }`}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span
+                                  className={`px-2 py-0.5 rounded font-mono text-xs font-semibold border ${
+                                    isCriticalTag
+                                      ? 'bg-[#402327] text-[#F75464] border-[#F75464]/50'
+                                      : isWarnTag
+                                      ? 'bg-[#3D3322] text-[#E0AF68] border-[#E0AF68]/45'
+                                      : 'bg-[#253629] text-[#6AAB73] border-[#6AAB73]/45'
+                                  }`}
+                                >
+                                  {defectTag}
+                                </span>
+                                <span className="text-sm font-semibold text-[#DFE1E5]">
+                                  {award.participantName}
+                                </span>
+                              </div>
+                              <span className="text-[11px] font-mono text-[#868A91] tabular-nums">
+                                {award.participantKind === 'ai' ? 'MockBot' : 'Member'} ·{' '}
+                                {award.turnsCount} commits
+                                {award.avgRoll !== null ? ` · avg ${award.avgRoll}` : ''}
+                              </span>
+                            </div>
+
+                            <p className="text-[13px] text-[#BCBEC4] leading-relaxed">
+                              {award.roastCommentary}
+                            </p>
+                            <p className="text-xs font-mono text-[#868A91]">
+                              evidence: “{award.highlightQuote}”
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Exportable Darcula QA Report Preview */}
+                  {selectedAward && (
+                    <div className="lg:col-span-5 space-y-3 lg:sticky lg:top-4">
+                      <h2 className="font-mono text-sm font-semibold text-[#DFE1E5]">
+                        ## 导出预览 (PNG / Copy)
+                      </h2>
+
+                      <div
+                        data-testid="share-award-card"
+                        className="bg-[#1E1F22] border border-[#393B40] rounded-md overflow-hidden"
+                      >
+                        <div className="h-1 w-full bg-[#6AAB73]" />
+                        <div className="p-5 space-y-4">
+                          <div className="flex items-center justify-between text-[11px] font-mono text-[#868A91] border-b border-[#393B40] pb-2.5">
+                            <span>app-core :: AuditReport.md</span>
+                            <span>
+                              room/{session.roomCode} · {stats.turnCount} commits
+                            </span>
+                          </div>
+
+                          <div className="space-y-1">
+                            <p className="text-lg font-bold text-[#DFE1E5] leading-snug">
+                              《{finale.absurdTitle}》
+                            </p>
+                            <p className="text-xs font-mono text-[#E0AF68]">
+                              // {finale.subtitle}
+                            </p>
+                          </div>
+
+                          <div className="bg-[#2B2D30] border border-[#393B40] rounded p-4 space-y-2">
+                            <p className="text-[11px] font-mono text-[#56A8F5]">
+                              assignee: {selectedAward.participantName} (
+                              {selectedAward.participantKind === 'ai'
+                                ? 'MockBot'
+                                : 'Member'}
+                              )
+                            </p>
+                            <p className="font-mono text-lg font-bold text-[#F75464]">
+                              {formatDefectAwardTag(
+                                selectedAward.awardTitle,
+                                selectedIndex
+                              )}
+                            </p>
+                            <p className="font-mono text-[11px] text-[#868A91] tabular-nums">
+                              commits={selectedAward.turnsCount} · avg_score=
+                              {selectedAward.avgRoll !== null
+                                ? `${selectedAward.avgRoll}/20`
+                                : 'N/A'}
+                            </p>
+                          </div>
+
+                          <div className="space-y-1">
+                            <p className="text-[11px] font-mono text-[#6AAB73]">
+                              // QA 毒舌复盘评语
+                            </p>
+                            <p className="text-xs leading-relaxed text-[#DFE1E5]">
+                              {selectedAward.roastCommentary}
+                            </p>
+                          </div>
+
+                          <div className="bg-[#2B2D30] border border-[#393B40] rounded p-3 space-y-1">
+                            <p className="text-[10px] font-mono text-[#868A91]">
+                              STACK_TRACE_QUOTE
+                            </p>
+                            <p className="text-xs text-[#DFE1E5] leading-relaxed">
+                              “{selectedAward.highlightQuote}”
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={handleDownloadCard}
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-mono font-semibold text-[#1E1F22] bg-[#6AAB73] hover:bg-[#5E9B67] rounded whitespace-nowrap cursor-pointer"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>Export PNG Report</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleCopyCardCopy}
+                          className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-mono text-[#DFE1E5] bg-[#2B2D30] hover:bg-[#35373B] border border-[#393B40] rounded whitespace-nowrap cursor-pointer"
+                        >
+                          {copiedCardText ? (
+                            <>
+                              <Check className="w-3.5 h-3.5 text-[#6AAB73]" />
+                              <span>Copied</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3.5 h-3.5" />
+                              <span>Copy Text</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </section>
+              </>
+            )}
+          </div>
+        )}
+
+        {/* Tab 2: Full Transcript Reader */}
+        {activeTab === 'transcript' && (
+          <article
+            data-testid="novel-reader"
+            className="max-w-[780px] mx-auto bg-[#2B2D30] border border-[#393B40] rounded-md p-6 sm:p-8 space-y-6"
+          >
+            <header className="border-b border-[#393B40] pb-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1 p-0.5 bg-[#1E1F22] rounded border border-[#393B40]">
+                  <button
+                    type="button"
+                    onClick={() => setIncludeEngineLogs(false)}
+                    className={`px-2.5 py-1 text-xs font-mono rounded transition-colors cursor-pointer ${
+                      !includeEngineLogs
+                        ? 'bg-[#2E436E] text-[#DFE1E5]'
+                        : 'text-[#868A91] hover:text-[#DFE1E5]'
+                    }`}
+                  >
+                    Clean Prose
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIncludeEngineLogs(true)}
+                    className={`px-2.5 py-1 text-xs font-mono rounded transition-colors cursor-pointer ${
+                      includeEngineLogs
+                        ? 'bg-[#2E436E] text-[#DFE1E5]'
+                        : 'text-[#868A91] hover:text-[#DFE1E5]'
+                    }`}
+                  >
+                    With Logcat Traces
                   </button>
                 </div>
 
-                <div className="space-y-2">
-                  <h1 className="font-editorial text-3xl sm:text-4xl font-bold text-[#F3F4F6] text-balance">
-                    《{finale.absurdTitle}》
-                  </h1>
-                  <p className="text-base text-amber-400 font-medium">
-                    {finale.subtitle}
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 pt-4 border-t border-white/[0.07]">
-                  <div className="lg:col-span-8 space-y-2">
-                    <p className="text-xs font-semibold text-[#8E96A6]">
-                      剧情神总结
-                    </p>
-                    <p className="font-editorial text-base leading-[1.9] text-[#E6E8EE]">
-                      {finale.plotSummary}
-                    </p>
-                    <p className="text-xs text-[#8E96A6] pt-1">
-                      收官定格：{finale.climaxNote}
-                    </p>
-                  </div>
-
-                  <div className="lg:col-span-4 grid grid-cols-2 gap-4 border-t lg:border-t-0 lg:border-l border-white/[0.07] pt-4 lg:pt-0 lg:pl-6 content-start">
-                    <div>
-                      <p className="text-xs text-[#8E96A6]">总回合</p>
-                      <p className="font-mono text-2xl font-semibold text-[#F3F4F6] tabular-nums">
-                        {stats.turnCount}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-xs text-[#8E96A6]">总字数</p>
-                      <p className="font-mono text-2xl font-semibold text-[#F3F4F6] tabular-nums">
-                        {stats.totalWords}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-xs text-[#8E96A6]">平均掷骰</p>
-                      <p className="font-mono text-2xl font-semibold text-amber-300 tabular-nums">
-                        {stats.averageRoll ?? '—'}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-xs text-[#8E96A6]">大失败反转</p>
-                      <p className="font-mono text-2xl font-semibold text-rose-400 tabular-nums">
-                        {stats.critFailCount}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Iconic Quotes */}
-                {finale.iconicQuotes.length > 0 && (
-                  <div className="pt-5 border-t border-white/[0.07] space-y-3">
-                    <p className="text-xs font-semibold text-[#8E96A6]">
-                      全场名场面金句榜
-                    </p>
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                      {finale.iconicQuotes.map((q, idx) => (
-                        <blockquote
-                          key={`${q.speaker}-${idx}`}
-                          className="rounded-lg bg-[#0F1115] border border-white/[0.08] p-4 space-y-2"
-                        >
-                          <p className="font-editorial text-sm leading-relaxed text-[#E6E8EE]">
-                            “{q.quote}”
-                          </p>
-                          <footer className="text-xs text-[#8E96A6]">
-                            —— {q.speaker} · {q.context}
-                          </footer>
-                        </blockquote>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </section>
-
-              {/* Participant Awards + Exportable Share Card */}
-              <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-                <div className="lg:col-span-7 space-y-4">
-                  <div>
-                    <h2 className="font-editorial text-2xl font-bold text-[#F3F4F6]">
-                      全员专属颁奖礼（含 AI 队友）
-                    </h2>
-                    <p className="text-xs text-[#8E96A6] mt-1">
-                      点击任意成员，右侧即刻切换 TA 的可导出个人离谱战报海报。
-                    </p>
-                  </div>
-
-                  <div className="space-y-3">
-                    {finale.awards.map((award) => {
-                      const isSelected =
-                        selectedAward?.participantId === award.participantId;
-                      return (
-                        <button
-                          key={award.participantId}
-                          type="button"
-                          onClick={() =>
-                            setSelectedParticipantId(award.participantId)
-                          }
-                          className={`w-full text-left bg-[#161920] rounded-xl p-5 transition-all cursor-pointer space-y-2.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400 ${
-                            isSelected
-                              ? 'ring-2 ring-amber-400 border border-transparent'
-                              : 'border border-white/[0.08] hover:border-white/[0.2]'
-                          }`}
-                        >
-                          <div className="flex flex-wrap items-baseline justify-between gap-2">
-                            <div className="flex items-baseline gap-2">
-                              <span className="font-editorial text-xl font-bold text-[#F3F4F6]">
-                                「{award.awardTitle}」
-                              </span>
-                              <span className="text-sm font-medium text-amber-400">
-                                {award.participantName}
-                              </span>
-                            </div>
-                            <span className="text-xs text-[#8E96A6] font-mono tabular-nums">
-                              {award.participantKind === 'ai' ? 'AI 队友' : '真人玩家'} ·{' '}
-                              {award.turnsCount} 回合
-                              {award.avgRoll !== null ? ` · 均骰 ${award.avgRoll}` : ''}
-                            </span>
-                          </div>
-                          <p className="text-sm text-[#C5CBD6] leading-relaxed">
-                            {award.roastCommentary}
-                          </p>
-                          <p className="text-xs font-editorial text-[#8E96A6]">
-                            代表名场面：“{award.highlightQuote}”
-                          </p>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Shareable Personal Poster Card Preview */}
-                {selectedAward && (
-                  <div className="lg:col-span-5 space-y-4 lg:sticky lg:top-20">
-                    <h2 className="font-editorial text-xl font-bold text-[#F3F4F6]">
-                      个人离谱战报卡片预览
-                    </h2>
-
-                    <div
-                      data-testid="share-award-card"
-                      className="bg-[#0F1115] border border-white/[0.14] rounded-xl overflow-hidden shadow-xl"
-                    >
-                      <div className="h-1 w-full bg-gradient-to-r from-rose-600 via-amber-400 to-rose-600" />
-                      <div className="p-6 space-y-5">
-                        <div className="flex items-center justify-between text-[11px] text-[#8E96A6] border-b border-white/[0.08] pb-3">
-                          <span>骰笔奇谭 · 暗夜结案战报</span>
-                          <span className="font-mono tabular-nums">
-                            {session.genreName} · {stats.turnCount} 回合
-                          </span>
-                        </div>
-
-                        <div className="space-y-1">
-                          <p className="font-editorial text-xl font-bold text-[#F3F4F6] leading-snug">
-                            《{finale.absurdTitle}》
-                          </p>
-                          <p className="text-xs text-amber-400/90">
-                            {finale.subtitle}
-                          </p>
-                        </div>
-
-                        <div className="bg-[#161920] border border-amber-400/30 rounded-lg p-5 space-y-2">
-                          <p className="text-xs font-semibold text-amber-400">
-                            {selectedAward.participantName} ·{' '}
-                            {selectedAward.participantKind === 'ai'
-                              ? 'AI 队友'
-                              : '真人玩家'}
-                          </p>
-                          <p className="font-editorial text-2xl font-bold text-white">
-                            「{selectedAward.awardTitle}」
-                          </p>
-                          <p className="font-mono text-xs text-[#8E96A6] tabular-nums">
-                            执笔 {selectedAward.turnsCount} 回合 · 平均掷骰{' '}
-                            {selectedAward.avgRoll !== null
-                              ? `${selectedAward.avgRoll} / 20`
-                              : '观战吃瓜'}
-                          </p>
-                        </div>
-
-                        <div className="space-y-1.5">
-                          <p className="text-xs font-semibold text-rose-400">
-                            主持毒舌评语
-                          </p>
-                          <p className="font-editorial text-sm leading-relaxed text-[#E6E8EE]">
-                            {selectedAward.roastCommentary}
-                          </p>
-                        </div>
-
-                        <div className="bg-[#14171F] border border-white/[0.08] rounded-lg p-4 space-y-1">
-                          <p className="text-[11px] text-[#8E96A6]">个人名场面金句</p>
-                          <p className="font-editorial text-sm font-semibold text-[#F3F4F6] leading-relaxed">
-                            “{selectedAward.highlightQuote}”
-                          </p>
-                        </div>
-
-                        <div className="flex items-center justify-between pt-2 border-t border-white/[0.08] text-[11px] text-[#8E96A6]">
-                          <span>高自由度 AI 轻跑团小说接龙</span>
-                          <span className="px-2 py-0.5 border border-rose-500 text-rose-400 font-editorial font-bold">
-                            结案
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap gap-3">
-                      <button
-                        type="button"
-                        onClick={handleDownloadCard}
-                        className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-[#0F1115] bg-amber-400 hover:bg-amber-300 rounded-md whitespace-nowrap cursor-pointer"
-                      >
-                        <Download className="w-4 h-4" />
-                        导出战报图片 (PNG)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleCopyCardCopy}
-                        className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-sm font-medium text-[#E6E8EE] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.12] rounded-md whitespace-nowrap cursor-pointer"
-                      >
-                        {copiedCardText ? (
-                          <>
-                            <Check className="w-4 h-4 text-emerald-400" />
-                            已复制文案
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-4 h-4" />
-                            复制文案
-                          </>
-                        )}
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </section>
-            </>
-          )}
-        </div>
-      )}
-
-      {/* Tab 2: Full Novel Reader Mode */}
-      {activeTab === 'reader' && (
-        <article
-          data-testid="novel-reader"
-          className="max-w-[780px] mx-auto bg-[#161920] border border-white/[0.08] rounded-xl p-7 sm:p-11 space-y-8"
-        >
-          <header className="border-b border-white/[0.08] pb-6 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-1 p-1 bg-[#0F1115] rounded-md border border-white/[0.08]">
                 <button
                   type="button"
-                  onClick={() => setIncludeGmInReader(false)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
-                    !includeGmInReader
-                      ? 'bg-[#E6E8EE] text-[#0F1115]'
-                      : 'text-[#8E96A6] hover:text-white'
-                  }`}
+                  onClick={handleExportTxt}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono text-[#DFE1E5] bg-[#1E1F22] hover:bg-[#35373B] border border-[#393B40] rounded cursor-pointer"
                 >
-                  纯享小说版
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIncludeGmInReader(true)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
-                    includeGmInReader
-                      ? 'bg-[#E6E8EE] text-[#0F1115]'
-                      : 'text-[#8E96A6] hover:text-white'
-                  }`}
-                >
-                  含跑团骰子实录
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Export .txt</span>
                 </button>
               </div>
 
-              <button
-                type="button"
-                onClick={handleExportTxt}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#E6E8EE] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.12] rounded-md whitespace-nowrap cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" />
-                导出全文 TXT
-              </button>
-            </div>
-
-            <div className="space-y-2 pt-2">
-              <h1 className="font-editorial text-3xl font-bold text-[#F3F4F6]">
-                《{finale?.absurdTitle || session.title}》
-              </h1>
-              <p className="text-xs text-[#8E96A6]">
-                {session.genreName} · 共同作者：
-                {session.participants.map((p) => p.name).join('、')} · 全文{' '}
-                {stats.totalWords} 字
-              </p>
-            </div>
-          </header>
-
-          <div className="space-y-6 font-editorial text-[16.5px] leading-[2] text-[#E6E8EE]">
-            <p className="whitespace-pre-wrap">{session.prologue}</p>
-
-            {session.turns.map((turn) => (
-              <div key={turn.id} className="space-y-4">
-                {includeGmInReader && (
-                  <p className="font-sans text-xs text-[#8E96A6] border-t border-white/[0.07] pt-4">
-                    第 {turn.turnNumber} 回合 · {turn.authorName} · 条件卡「
-                    {turn.conditionCard.prompt}」
-                  </p>
-                )}
-                <p className="whitespace-pre-wrap">{turn.playerText}</p>
-                {includeGmInReader && (
-                  <p className="font-sans text-xs text-amber-400 font-mono tabular-nums">
-                    [AI 主持判定 · D20 = {turn.gmOutcome.roll} ·{' '}
-                    {turn.gmOutcome.tierLabel} ·{' '}
-                    {turn.gmOutcome.cardIntegrated ? '已自然融入' : '未触发词卡'}]
-                  </p>
-                )}
-                <p className="whitespace-pre-wrap text-[#CBD0DC]">
-                  {turn.gmOutcome.gmContinuation}
+              <div className="space-y-1">
+                <h1 className="text-2xl font-bold text-[#DFE1E5]">
+                  《{finale?.absurdTitle || session.title}》
+                </h1>
+                <p className="text-xs font-mono text-[#868A91]">
+                  Contributors: {session.participants.map((p) => p.name).join(', ')} ·{' '}
+                  {stats.totalWords} chars
                 </p>
-                {turn.gmOutcome.criticalTwist && (
-                  <p className="whitespace-pre-wrap text-rose-200/95">
-                    {turn.gmOutcome.criticalTwist}
-                  </p>
-                )}
               </div>
-            ))}
-          </div>
+            </header>
 
-          <footer className="border-t border-white/[0.08] pt-6 text-center text-xs text-[#6F7788]">
-            —— 全书完 · 骰笔奇谭暗夜接龙档案 ——
-          </footer>
-        </article>
-      )}
+            <div className="space-y-5 text-[15px] leading-[1.9] text-[#DFE1E5]">
+              <p className="whitespace-pre-wrap">{session.prologue}</p>
+
+              {session.turns.map((turn) => (
+                <div key={turn.id} className="space-y-3">
+                  {includeEngineLogs && (
+                    <p className="font-mono text-xs text-[#868A91] border-t border-[#393B40] pt-3">
+                      // Commit #{turn.turnNumber} · {turn.authorName} · Assert「
+                      {turn.conditionCard.prompt}」
+                    </p>
+                  )}
+                  <p className="whitespace-pre-wrap">{turn.playerText}</p>
+                  {includeEngineLogs && (
+                    <p className="font-mono text-xs text-[#6AAB73]">
+                      I/DiceEngine [{turn.gmOutcome.roll}/20] ·{' '}
+                      {turn.gmOutcome.cardIntegrated ? 'ASSERT_PASS' : 'ASSERT_FAIL'}
+                    </p>
+                  )}
+                  <p className="whitespace-pre-wrap text-[#BCBEC4]">
+                    {turn.gmOutcome.gmContinuation}
+                  </p>
+                  {turn.gmOutcome.criticalTwist && (
+                    <p className="whitespace-pre-wrap text-[#F75464]/95">
+                      {turn.gmOutcome.criticalTwist}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <footer className="border-t border-[#393B40] pt-4 text-center text-xs font-mono text-[#7A7E85]">
+              // EOF — app-core/StoryTranscript.txt
+            </footer>
+          </article>
+        )}
+      </div>
     </main>
   );
 }

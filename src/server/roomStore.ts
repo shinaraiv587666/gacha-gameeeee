@@ -18,7 +18,10 @@ const ROOM_CODE_REGEX = /^[A-Z0-9]{4,12}$/;
 const HUMAN_ACCENTS = ['#E53E3E', '#3B82F6', '#10B981', '#8B5CF6', '#F59E0B'];
 
 export function sanitizeRoomCode(raw: string): string | null {
-  const cleaned = raw.trim().toUpperCase();
+  const cleaned = raw
+    .trim()
+    .toUpperCase()
+    .replace(/^(ROOM\/|BRANCH\/|FEAT\/|#?ISSUE-)/i, '');
   if (!ROOM_CODE_REGEX.test(cleaned)) return null;
   return cleaned;
 }
