@@ -10,7 +10,9 @@ import {
   resolveLlmConfig,
 } from './llmClient.ts';
 import {
+  collectRecentKeywords,
   condenseKeywordAssert,
+  isDuplicateKeyword,
   normalizeAiGeneratedCard,
   normalizeCompactKeywordCard,
   normalizeRandomTeammate,
@@ -427,4 +429,37 @@ test('denoised sliding-window context strips comments/dice/card logs and rolling
   assert.equal(compact.prompt, '速溶咖啡');
   assert.equal(normalizeCompactKeywordCard('这是一整句非常长的环境描述，不能当词卡'), null);
 });
+
+test('collectRecentKeywords gathers last 8 turns plus current card and isDuplicateKeyword catches exact and core-overlap repeats', () => {
+  const tenTurns = Array.from({ length: 10 }, (_, idx) => ({
+    turnNumber: idx + 1,
+    authorName: '测试员',
+    playerText: `动作${idx + 1}`,
+    conditionCard: {
+      type: 'keyword',
+      prompt: `词卡${idx + 1}`,
+    },
+    gmOutcome: {
+      roll: 12,
+      tier: 'success',
+      gmContinuation: '画面。',
+    },
+  }));
+
+  const recent = collectRecentKeywords(tenTurns, '保温杯', 8);
+  assert.equal(recent.includes('词卡1'), false);
+  assert.equal(recent.includes('词卡2'), false);
+  assert.equal(recent.includes('词卡3'), true);
+  assert.equal(recent.includes('词卡10'), true);
+  assert.equal(recent.includes('保温杯'), true);
+  assert.equal(recent.length, 9);
+
+  // Exact match, whitespace, and 2+ char core overlap
+  assert.equal(isDuplicateKeyword('保温杯', recent), true);
+  assert.equal(isDuplicateKeyword(' 保温杯 ', recent), true);
+  assert.equal(isDuplicateKeyword('旧保温杯', recent), true);
+  assert.equal(isDuplicateKeyword('硬币', ['旧硬币', '工牌']), true);
+  assert.equal(isDuplicateKeyword('充电线', recent), false);
+});
+
 

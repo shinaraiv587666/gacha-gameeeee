@@ -604,16 +604,30 @@ export default function App() {
       activeSession.currentTurnIndex
     );
 
+    const recentPromptSet = new Set(
+      [
+        ...activeSession.turns.slice(-8).map((t) => t.conditionCard?.prompt ?? ''),
+        activeSession.activeCard?.prompt ?? '',
+      ]
+        .map((p) => p.trim())
+        .filter(Boolean)
+    );
+
     let nextCard =
-      gmOutcome.nextCard && gmOutcome.nextCard.type === 'keyword'
+      gmOutcome.nextCard &&
+      gmOutcome.nextCard.type === 'keyword' &&
+      !recentPromptSet.has(gmOutcome.nextCard.prompt.trim())
         ? gmOutcome.nextCard
         : undefined;
     let nextUsedIds = activeSession.usedCardIds;
     if (nextCard) {
       nextUsedIds = [...activeSession.usedCardIds, nextCard.id];
     } else {
+      const freshDeck = UNIVERSAL_CONDITION_CARD_DECK.filter(
+        (c) => !recentPromptSet.has(c.prompt.trim())
+      );
       const drawn = drawConditionCard(
-        UNIVERSAL_CONDITION_CARD_DECK,
+        freshDeck.length > 0 ? freshDeck : UNIVERSAL_CONDITION_CARD_DECK,
         activeSession.usedCardIds
       );
       nextCard = drawn.card;

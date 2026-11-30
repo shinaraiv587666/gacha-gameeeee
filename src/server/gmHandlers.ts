@@ -181,6 +181,71 @@ export function normalizeAiGeneratedCard(
   };
 }
 
+export interface TurnWithCardLike extends ContextTurnLike {
+  conditionCard?: {
+    type?: string;
+    prompt?: string;
+  };
+}
+
+/**
+ * Collects unique non-empty keyword prompts from the last N turns plus the current turn.
+ */
+export function collectRecentKeywords(
+  recentTurns: TurnWithCardLike[],
+  currentCardPrompt?: string,
+  limit: number = 8
+): string[] {
+  const windowTurns = recentTurns.slice(-Math.max(1, limit));
+  const collected: string[] = [];
+  const seen = new Set<string>();
+
+  for (const turn of windowTurns) {
+    const prompt =
+      typeof turn.conditionCard?.prompt === 'string'
+        ? turn.conditionCard.prompt.trim()
+        : '';
+    if (prompt && !seen.has(prompt)) {
+      seen.add(prompt);
+      collected.push(prompt);
+    }
+  }
+
+  const current =
+    typeof currentCardPrompt === 'string' ? currentCardPrompt.trim() : '';
+  if (current && !seen.has(current)) {
+    seen.add(current);
+    collected.push(current);
+  }
+
+  return collected;
+}
+
+/**
+ * Returns true if candidate duplicates or strongly overlaps any blocked keyword
+ * (exact match, or substring containment for 2+ char cores such as "旧硬币" vs "硬币").
+ */
+export function isDuplicateKeyword(
+  candidate: string,
+  blockedKeywords: string[]
+): boolean {
+  const normCandidate = candidate.trim();
+  if (!normCandidate) return true;
+  for (const rawBlocked of blockedKeywords) {
+    const blocked = rawBlocked.trim();
+    if (!blocked) continue;
+    if (normCandidate === blocked) return true;
+    const shorter =
+      normCandidate.length <= blocked.length ? normCandidate : blocked;
+    const longer =
+      normCandidate.length > blocked.length ? normCandidate : blocked;
+    if (shorter.length >= 2 && longer.includes(shorter)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Normalizes a compact string ("旧硬币") OR legacy object into a strict 2-5 char keyword card.
  */
@@ -288,7 +353,7 @@ export async function handleGmResolve(
     const title = String(payload.title ?? '未命名故事');
     const prologue = String(payload.prologue ?? '');
     const recentTurns = Array.isArray(payload.recentTurns)
-      ? (payload.recentTurns as ContextTurnLike[])
+      ? (payload.recentTurns as TurnWithCardLike[])
       : [];
     const existingSummary =
       typeof payload.rollingSummary === 'string'
@@ -358,27 +423,21 @@ export async function handleGmResolve(
 
     const inputLen = playerText.replace(/\s+/g, '').length;
     const expLenSpec =
-      inputLen <= 25 ? '30~50字' : inputLen <= 60 ? '45~65字' : '55~80字';
+      inputLen <= 12
+        ? '30~50字白描特写'
+        : inputLen <= 30
+        ? '20~40字精炼特写'
+        : '仅1句15~35字画面特写，宁短勿水';
 
-    const recentUsedKeywords = Array.from(
-      new Set(
-        [conditionCard.prompt || '']
-          .map((s) => s.trim())
-          .filter(Boolean)
-      )
+    const recentUsedKeywords = collectRecentKeywords(
+      recentTurns,
+      conditionCard.prompt,
+      8
     );
 
-    const cardStatusLine = isEventCard
-      ? cardMatched
-        ? '背景提示（免匹配）'
-        : `无效敷衍输入（扣4点→${safeRoll}）`
-      : cardMatched
-      ? `关键词「${conditionCard.prompt ?? ''}」已命中`
-      : `未含关键词「${conditionCard.prompt ?? ''}」（原${rawRoll}扣4→${safeRoll}，短评用冷幽默带过，禁机械说“未包含关键词扣四点”）`;
-
     const twistSpec = isCritFail
-      ? `最终点数${safeRoll}/20（大失败）：twist必须写50~90字，紧贴当前世界观与场景，用克制白描写出意外但合逻辑的突发事件/剧情急转弯并把锅甩给下家，禁玄幻言情跳戏。expansion只忠实扩写玩家动作，不提前剧透twist。`
-      : `最终点数${safeRoll}/20（${tierLabel}，非大失败）：twist必须为空字符串""。`;
+      ? `大失败(${safeRoll}/20)：twist写50~90字，紧贴当前画风与场景，用克制白描写出意外但合逻辑的突发事件或剧情急转弯并把锅留给下家，禁玄幻言情跳戏；expansion绝不提前剧透twist。`
+      : `常规(${safeRoll}/20)：twist必须为空字符串""。`;
 
     // 4. Single lean POST /chat/completions call returning strictly 4 compact fields
     const { data: parsed, usage: mainUsage } =
@@ -392,23 +451,22 @@ export async function handleGmResolve(
         criticalTwist?: string;
       }>({
         systemPrompt:
-          '你是@RuntimeEngine白描画面扩写与结算器，严格贴合故事开篇画风。铁律：1.comment<=15字，冷幽默点评切入点/脑洞，禁感叹号和机械扣分话术；2.expansion只忠实白描玩家本回合原文，绝不推动剧情、不新增未提及的设定/物品/线索/角色/台词、不留悬念；用活人感短句写可见动作与声响，禁华丽修辞、内心剖析、网文套话、生理剖析词(指腹/虎口/指节/喉结/锁骨/肌腱/腕骨/耳廓/瞳孔)及重复上回合道具；3.twist仅1~5点大失败时写50~90字贴合当前世界观的合逻辑突发急转弯把锅留给下家，6~20点必须为""；4.nextCard给1个2~5字贴合当前画风的新具体词。只输出合法JSON。',
+          '你是@RuntimeEngine，严格贴合故事开篇画风，输出4字段JSON。铁律：1.comment<=15字，专门用冷幽默吐槽当下剧情走向或角色离谱操作，禁感叹号；彻底禁止提及词卡/关键词是否命中或漏词，严禁“光顾着…把…忘了”“连…都忘了”等套话；2.expansion紧接玩家原文连贯阅读，做“零复述·无缝特写补镜”：严禁复述、改写、同义替换玩家已写的任何动作/神态/台词，绝对禁止把玩家直接对话转述成间接引语（如严禁把喊话改写成“冲里头喊了一声”）；只用干净白描补同一瞬间玩家没写到的周边切镜（环境声响、空间静止或压迫感、光线落点、衣物或已有道具的细微状态、短暂沉默停顿），严禁推进剧情、编造新设定/线索/物品/角色/台词，禁华丽修辞、内心剖析、网文套话及生理剖析词(指腹/虎口/指节/喉结/锁骨/肌腱/腕骨/耳廓/瞳孔)；3.twist仅1~5点大失败时写50~90字合逻辑突发急转弯，6~20点必须为""；4.nextCard给1个2~5字贴合当前画风的新具体词，严禁与禁重列表重复或近义重合。只输出合法JSON。',
         userPrompt: `${contextText}
 
 ---
-【本回合】${authorName}：${playerText}
-【词卡】${cardStatusLine}
-【判定】${twistSpec}
-【扩写篇幅】${expLenSpec}${
+【本回合原文】${authorName}：${playerText}
+【补镜长度】${expLenSpec}（紧接原文之后，零复述、不转述台词）
+【判定】${twistSpec}${
           recentUsedKeywords.length > 0
-            ? `｜【nextCard避重】${recentUsedKeywords.join('、')}`
+            ? `\n【nextCard禁重(近8回合)】${recentUsedKeywords.join('、')}`
             : ''
         }
 
 仅输出4字段JSON：
-{"comment":"<=15字冷幽默短评","expansion":"${expLenSpec}自然白描","twist":${
+{"comment":"<=15字冷幽默吐槽剧情或操作","expansion":"${expLenSpec}","twist":${
           isCritFail ? '"50~90字大失败突发反转"' : '""'
-        },"nextCard":"2~5字新具体词"}`,
+        },"nextCard":"2~5字全新具体词"}`,
         temperature: 0.8,
         maxTokens: 550,
         reasoningEffort: 'low',
@@ -416,18 +474,19 @@ export async function handleGmResolve(
 
     const totalUsage = mergeTokenUsage(summaryState.usage, mainUsage);
 
-    const nextCard = normalizeCompactKeywordCard(
+    const candidateNextCard = normalizeCompactKeywordCard(
       parsed.nextCard,
       `turn-${turnNumber + 1}`
     );
+    const nextCard =
+      candidateNextCard &&
+      !isDuplicateKeyword(candidateNextCard.prompt, recentUsedKeywords)
+        ? candidateNextCard
+        : null;
 
-    const fallbackComment = isEventCard
-      ? cardMatched
-        ? '接得稳，画面立住了。'
-        : '光顾着交白卷了。'
-      : cardMatched
-      ? '切入点挺刁钻，稳当。'
-      : '想法够野，漏了暗号。';
+    const fallbackComment = isCritFail
+      ? '这一步踩进坑里了。'
+      : '这操作透着一股淡定。';
 
     const finalComment = sanitizeHostFeedback(
       parsed.comment || parsed.cardFeedback || '',
@@ -436,7 +495,7 @@ export async function handleGmResolve(
 
     const rawExpansion = (parsed.expansion || parsed.gmContinuation || '').trim();
     const finalExpansion =
-      rawExpansion || '手上的动作收住，衣角晃了一下，声响落在原地。';
+      rawExpansion || '空气安静了两秒，走廊尽头的灯管发出轻微电流声。';
 
     const rawTwist = (parsed.twist || parsed.criticalTwist || '').trim();
     const finalTwist = isCritFail && rawTwist ? rawTwist : '';
@@ -481,7 +540,7 @@ export async function handleAiConditionCard(
     const title = String(payload.title ?? '未命名故事');
     const prologue = String(payload.prologue ?? '');
     const recentTurns = Array.isArray(payload.recentTurns)
-      ? (payload.recentTurns as ContextTurnLike[])
+      ? (payload.recentTurns as TurnWithCardLike[])
       : [];
     const rollingSummary =
       typeof payload.rollingSummary === 'string' ? payload.rollingSummary : '';
@@ -494,6 +553,12 @@ export async function handleAiConditionCard(
           )
           .slice(-10)
       : [];
+    const blockedKeywords = Array.from(
+      new Set([
+        ...collectRecentKeywords(recentTurns, undefined, 8),
+        ...excludePrompts.map((p) => p.trim()),
+      ])
+    );
 
     if (!prologue.trim()) {
       return {
@@ -516,10 +581,10 @@ export async function handleAiConditionCard(
       prompt?: unknown;
     }>({
       systemPrompt:
-        '贴合当前故事画风，生成1个2~5字的具体名词、物件或动作短语（禁长句和修饰语）。仅输出JSON：{"card":"2~5字词"}。',
+        '贴合当前故事画风，生成1个2~5字的具体名词、物件或动作短语（禁长句和修饰语，严禁与禁重列表重复）。仅输出JSON：{"card":"2~5字词"}。',
       userPrompt: `${contextText}${
-        excludePrompts.length > 0
-          ? `\n避重：${excludePrompts.join('、')}`
+        blockedKeywords.length > 0
+          ? `\n禁重：${blockedKeywords.join('、')}`
           : ''
       }\n输出JSON：{"card":"2~5字具体词"}`,
       temperature: 0.9,
@@ -531,10 +596,10 @@ export async function handleAiConditionCard(
       parsed.card ?? parsed.prompt ?? parsed,
       `dyn-${Date.now()}`
     );
-    if (!card) {
+    if (!card || isDuplicateKeyword(card.prompt, blockedKeywords)) {
       return {
         status: 500,
-        body: { error: '动态词卡生成格式无效，请重试。' },
+        body: { error: '动态词卡生成格式无效或与近期词卡重复，请重试。' },
       };
     }
 
