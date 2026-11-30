@@ -94,7 +94,7 @@ export function condenseKeywordAssert(
 }
 
 /**
- * Strips exclamation marks and clamps GM short feedback to a deadpan <= 22 chars.
+ * Strips exclamation marks and clamps GM short feedback to a deadpan <= 15 chars.
  */
 export function sanitizeHostFeedback(raw: string, fallback: string): string {
   const cleaned = raw
@@ -103,7 +103,9 @@ export function sanitizeHostFeedback(raw: string, fallback: string): string {
     .replace(/。+/g, '。')
     .replace(/^["'「]+|["'」]+$/g, '');
   if (!cleaned) return fallback;
-  return cleaned.length > 24 ? `${cleaned.slice(0, 23).replace(/[，,、]$/, '')}。` : cleaned;
+  return cleaned.length > 15
+    ? `${cleaned.slice(0, 14).replace(/[，,、；：。]$/, '')}。`
+    : cleaned;
 }
 
 /**
@@ -182,9 +184,9 @@ function formatHistoryContext(
       lines.push(`第 ${t.turnNumber} 回合（${t.authorName}）：${t.playerText}`);
       if (t.gmOutcome) {
         lines.push(
-          `[GM 掷骰 ${t.gmOutcome.roll} · ${t.gmOutcome.tierLabel}] ${t.gmOutcome.gmContinuation}${
+          `[画面记录 ${t.gmOutcome.roll} · ${t.gmOutcome.tierLabel}] ${t.gmOutcome.gmContinuation}${
             t.gmOutcome.criticalTwist
-              ? ` 【离谱反转】${t.gmOutcome.criticalTwist}`
+              ? ` 【动作失误】${t.gmOutcome.criticalTwist}`
               : ''
           }`
         );
@@ -254,23 +256,28 @@ export async function handleGmResolve(
     );
     const safeRoll = cardMatched ? rawRoll : Math.max(1, rawRoll - 4);
     const { tier, tierLabel } = classifyRollServer(safeRoll);
-    const inputLength = playerText.replace(/\s+/g, '').length;
-    const lengthGuide =
-      inputLength > 120
-        ? '严格控制在 80~100 字以内，只结算眼前动作的直接后果，留一个话口给下家，绝不多演。'
-        : '严格控制在 80~120 字以内，只结算眼前动作的直接后果，留一个自然好玩的话口或悬念给下一位玩家，绝不替玩家连演好几幕。';
+    const isCritFail = tier === 'crit_fail';
 
     const cardEnforcementRule = isEventCard
       ? cardMatched
-        ? `【突发环境事件（仅作背景提示，不走字符串扣分）】本回合环境背景是「${conditionCard.prompt ?? ''}」。不要求玩家复读原文，严禁以没包含原句为由扣分或指责跑题；你只需顺着当前环境和玩家动作自然结算，并给一句冷面简洁短评（20字以内，禁感叹号）。`
-        : `【系统判定：无效敷衍输入（已扣 4 点 → ${safeRoll} 点）】玩家输入了纯数字或乱码水字数。cardIntegrated 必须为 false，cardFeedback 冷面吐槽一句（20字以内，禁感叹号），gmContinuation 写一句因此发呆走神导致的尴尬后果。`
+        ? `【突发环境事件（仅作背景提示，不走字符串扣分）】当前环境背景为「${conditionCard.prompt ?? ''}」。不要求玩家复读原文，严禁以没包含原句为由扣分或指责；只用白描扩写玩家写下的这一瞬间画面，顶部短评 <=15 字、克制平实。`
+        : `【系统判定：无效敷衍输入（已扣 4 点 → ${safeRoll} 点）】玩家输入了纯数字或乱码。cardIntegrated 必须为 false；cardFeedback <=15 字平实点明无效输入扣分；gmContinuation 仅用 50~90 字冷静白描人物在原地停顿或动作没接上的静态细节，严禁新增设定、角色或外部变故。`
       : cardMatched
-      ? `【关键词 Assert 校验：已命中】玩家带入了关键词「${conditionCard.prompt ?? ''}」。给一句冷面毒舌、克制简洁的短评（严格 20 字以内，禁用感叹号和夸夸词）。`
+      ? `【关键词 Assert 校验：已命中】玩家已带入「${conditionCard.prompt ?? ''}」。cardFeedback 写一句 <=15 字的冷面平实短评（禁用感叹号和夸奖词）。`
       : `【关键词 Assert 校验：未命中（原骰 ${rawRoll} 扣 4 点 → 最终 ${safeRoll} 点）】
-玩家没有带入本回合必含词「${conditionCard.prompt ?? ''}」。
+玩家未带入必含词「${conditionCard.prompt ?? ''}」。
 - cardIntegrated 必须为 false；
-- cardFeedback 必须冷面直接点破没带词扣分（严格 20 字以内，禁用感叹号，严禁夸奖）；
-- gmContinuation 必须写出因为跑题走神导致的尴尬后果，严禁帮玩家圆场。`;
+- cardFeedback 严格 <=15 字，平实点破未带词扣分（禁感叹号，禁夸奖）；
+- gmContinuation 仍严格遵守白描与不越权铁律，只写人物做当前动作时略有迟滞或停顿的客观画面（50~90 字），严禁新增人物、线索或外部危机。`;
+
+    const rollModeInstruction = isCritFail
+      ? `【大失败判定（1~5 点 CRASH）】
+同样用冷静克制的白描，只写玩家当前这一个动作本身在执行时的日常小翻车（例如手指没抓稳、鞋底滑了一下、手肘磕到边角、纸页没捏住、杯口歪了一寸）。
+- 严禁夸张搞笑腔、严禁戏谑吐槽；
+- 严禁引入任何外部突发危机、新物品、新角色或后续剧情；
+- 画面必须死死定格在这个日常小失误刚发生的瞬间。`
+      : `【正常判定（6~20 点）】
+严格忠实于玩家输入的内容，仅用白描把玩家写下的这一瞬间的静态或动态画面补足，定格在玩家写完的当前瞬间，不往前推进半步。`;
 
     const contextText = formatHistoryContext(title, prologue, recentTurns);
     const nextCardPreferType = turnNumber % 3 === 0 ? 'event' : 'keyword';
@@ -280,31 +287,39 @@ export async function handleGmResolve(
 ---
 ${STYLE_ADAPTATION_RULE}
 
-【本回合待结算行动】
+【本回合待扩写画面】
 作者：${authorName}（第 ${turnNumber} 回合）
-本回合${isEventCard ? '环境背景事件（非精确匹配）' : '必含关键词 Assert'}：「${conditionCard.prompt ?? ''}」
-玩家写下的内容：
+本回合${isEventCard ? '环境背景提示（非精确匹配）' : '必含关键词 Assert'}：「${conditionCard.prompt ?? ''}」
+玩家原文：
 「${playerText}」
 
 ${cardEnforcementRule}
 
 【D20 判定结果】
-最终点数：${safeRoll} / 20（档位：${tierLabel}；18-20大成功，11-17成功，6-10勉强过关，1-5大失败）
+最终点数：${safeRoll} / 20（档位：${tierLabel}）
+${rollModeInstruction}
 
-【去 AI 味铁律（必须逐条遵守）】
-1. cardFeedback 严格 20 字以内，冷面、毒舌、克制平淡（像老练测试/吐槽损友），禁用感叹号（！），严禁使用“丝滑”“满分”“拉满”“堪称典范”“太绝了”“不愧是”“精彩”“妙啊”“笑死”“画龙点睛”“神来之笔”“完美融入”等廉价捧哏词。
-2. gmContinuation 严格控制在 80~120 字以内：只写玩家这一动作的直接后果，最后留一个自然话口或小悬念给下家，严禁替角色连演两三幕大戏，也严禁替下家做决定。
-3. 严禁强行把日常/悬疑/喜剧剧情拐进玄幻修仙、灵气异能、霸总言情或廉价网文套路（禁用“瞳孔地震”“嘴角勾起一抹邪魅”“命运的齿轮”“神秘黑影闪过”等陈词滥调），紧贴当前故事本身的逻辑与画风。
-4. nextCard 若为 keyword，prompt 必须严格是 2~5 个字的具体词或短语（如“旧硬币”“外卖单”“裂屏手机”“说漏嘴”），绝不能写成长句；若为 event，写一句 14~28 字的环境变化，matchTokens 只给 1 个 2~4 字的核心词。
+【一、严禁越权（剧情边界铁律）】
+1. 严禁新增玩家未提及的任何新设定、新线索、新物品或新角色（玩家没写到的东西一个都不能多出来）。
+2. 严禁替人物决定后续反应、情绪转折、立场，严禁替任何角色开口说一句新台词。
+3. 严禁推进时间线或制造悬念，严禁使用“就在这时……”“他正要开口……”“突然……”“门外传来……”“下一秒……”等推进或悬念句式收尾；必须定格在玩家写完的当前瞬间。
+
+【二、严格采用“白描手法”扩写（文风铁律）】
+1. gmContinuation 严格控制在 50~90 字，短句为主，平实洗练，只用具体、克制的名词和动词来还原画面与动作细节。
+2. 严禁使用华丽形容词、堆砌修饰语和情绪渲染。
+3. 严禁使用比喻、拟人、排比等修辞（禁止“像……”“仿佛”“宛如”“如同”），严禁剖析人物内心活动（禁止“心里”“觉得”“暗想”“意识到”“不由得”）；只写肉眼可见的肢体微动作、衣物褶皱、光线落点、物体质感、声响等客观细节。
+4. 严禁使用网文/言情常见词汇（如“瞳孔地震”“嘴角勾起”“眼神骤冷”“气息一滞”“空气凝固”“修长”“深邃”“凌厉”“泛起涟漪”等）。
+5. cardFeedback 严格控制在 15 字以内，冷面平实，禁用感叹号（！）和夸夸词。
+6. nextCard 若为 keyword，prompt 严格为 2~5 字具体词或短语（禁长句）；若为 event，写 14~28 字环境变化，matchTokens 只给 1 个 2~4 字核心词。
 
 严格只输出一个合法 JSON 对象（不要 Markdown 代码块外文字）：
 {
   "cardIntegrated": ${cardMatched ? 'true' : 'false'},
-  "cardFeedback": "string（严格<=20字，冷面简洁短评，禁止感叹号和油腻夸奖）",
-  "gmContinuation": "string（${lengthGuide}）",
+  "cardFeedback": "string（严格<=15字，冷面平实短评，禁感叹号与夸奖）",
+  "gmContinuation": "string（严格50~90字，纯客观白描，短句，只写当前瞬间的可见动作/衣褶/光线/声响，严禁新增设定、新线索、新台词或推进时间线）",
   "criticalTwist": ${
-    tier === 'crit_fail'
-      ? '"string（触发1-5点大失败：写50-85字贴合当前画风的写实乌龙或冷幽默翻车反转，禁网文尬演与强行玄幻）"'
+    isCritFail
+      ? '"string（大失败1~5点：严格20~35字，冷静克制的白描，只补写当前这一动作本身的日常小翻车细节如打滑/没抓稳/磕到边角，禁搞笑腔、禁外部危机、禁推剧情）"'
       : '""'
   },
   "suggestEnding": "boolean（仅当回合数>=5且刚好到达自然收尾点时为 true，否则 false）",
@@ -333,7 +348,7 @@ ${cardEnforcementRule}
       nextCard?: unknown;
     }>({
       systemPrompt:
-        '你是一个冷面、克制、人话十足的中文故事结算引擎（@RuntimeEngine）。绝不端着架子当夸夸群捧哏，绝不写感叹号堆砌的油腻点评，也绝不把正常故事强行拐去玄幻修仙或网文霸总套路。你只做三件事：用<=20字的冷面短评点评本回合；用80~120字干净利落地结算当前动作的直接后果并留一个话口给下家；给下一回合出精准贴题的2~5字词卡或自然环境事件。只输出合法 JSON，全部使用简体中文。',
+        '你是“白描手法的纯画面扩写器”（@RuntimeEngine），绝不是剧情作者，绝不干涉或推动故事走向。铁律：1. 严禁新增玩家未提及的设定、线索、物品或角色；严禁替人物决定后续反应、情绪、立场或加新台词；严禁推进时间线或留悬念，画面必须定格在玩家写完的当前瞬间。2. gmContinuation 严格 50~90 字，短句为主，只用具体克制的名词和动词描写肉眼可见的肢体微动作、衣物褶皱、光线落点、声响等白描细节；严禁华丽形容词、比喻/拟人/排比、内心剖析和网文/言情词汇。3. 大失败（1~5点）同样用冷静白描，只写当前动作执行时的日常小翻车（没抓稳、打滑、磕到边角），禁搞笑腔和外部危机。4. cardFeedback 严格 15 字以内，平实克制，禁感叹号。只输出合法 JSON，使用简体中文。',
       userPrompt,
     });
 
@@ -349,11 +364,11 @@ ${cardEnforcementRule}
 
     const fallbackFeedback = isEventCard
       ? cardMatched
-        ? '顺着现场动静接上了。'
-        : '敷衍交卷，骰子扣四点。'
+        ? '按当前场景落笔。'
+        : '无效输入，扣四点。'
       : finalCardIntegrated
-      ? '带词算稳，准予通过。'
-      : `没带「${conditionCard.prompt ?? ''}」，扣四点。`;
+      ? '关键词已落入画面。'
+      : `未含「${conditionCard.prompt ?? ''}」，扣四点。`;
 
     return {
       status: 200,
@@ -368,7 +383,7 @@ ${cardEnforcementRule}
         ),
         gmContinuation:
           parsed.gmContinuation ||
-          '动静落定，屋里安静了两秒，桌角那点细微异动刚好落进下一位眼里。',
+          '动作收住，衣角轻晃了一下，声音落在原地。',
         criticalTwist:
           tier === 'crit_fail' && parsed.criticalTwist
             ? parsed.criticalTwist

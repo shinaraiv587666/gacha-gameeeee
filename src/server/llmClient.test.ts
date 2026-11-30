@@ -122,13 +122,13 @@ test('condenseKeywordAssert enforces strict 2-5 char concrete terms and rejects 
   );
 });
 
-test('sanitizeHostFeedback strips exclamation marks and enforces concise deadpan length', () => {
-  assert.equal(sanitizeHostFeedback('接得不错！丝滑！', '已结算。'), '接得不错。丝滑。');
+test('sanitizeHostFeedback strips exclamation marks and enforces concise <=15 char deadpan length', () => {
+  assert.equal(sanitizeHostFeedback('接得不错！平实！', '已结算。'), '接得不错。平实。');
   const clamped = sanitizeHostFeedback(
-    '这是一句故意写得非常非常长长长长长超过二十四个字的废话点评！',
+    '这是一句故意写得非常非常长超过十五个字的废话点评！',
     '已结算。'
   );
-  assert.ok(clamped.length <= 24);
+  assert.ok(clamped.length <= 15, `Expected <=15 chars, got ${clamped.length}: ${clamped}`);
   assert.equal(clamped.includes('！'), false);
   assert.equal(clamped.includes('!'), false);
 });
