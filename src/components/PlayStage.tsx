@@ -39,6 +39,7 @@ interface PlayStageProps {
   soundEnabled: boolean;
   isResolving: boolean;
   isPolishing: boolean;
+  isRedrawingCard?: boolean;
   pendingResolution: PendingResolution | null;
   critFailPulseId: number;
   statusMessage: string;
@@ -199,6 +200,7 @@ export function PlayStage({
   soundEnabled,
   isResolving,
   isPolishing,
+  isRedrawingCard = false,
   pendingResolution,
   critFailPulseId,
   statusMessage,
@@ -491,7 +493,7 @@ export function PlayStage({
           <div className="bg-[#151821] border border-white/[0.08] rounded-xl px-5 py-4 space-y-2">
             <div className="flex items-center justify-between text-[11px] text-[#8E96A6]">
               <span className="font-semibold tracking-wider text-amber-400/95">
-                序章 · 案发现场
+                序章 · 故事开篇
               </span>
               <span>{session.genreName}</span>
             </div>
@@ -940,13 +942,15 @@ export function PlayStage({
                     type="button"
                     data-testid="redraw-card-btn"
                     onClick={handleRedrawWithFlip}
-                    disabled={isResolving || isFlippingCard}
+                    disabled={isResolving || isFlippingCard || isRedrawingCard}
                     className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium text-[#C5CBD6] bg-white/[0.05] hover:bg-white/[0.11] border border-white/[0.12] rounded whitespace-nowrap cursor-pointer disabled:opacity-40"
                   >
                     <RefreshCw
-                      className={`w-3 h-3 ${isFlippingCard ? 'animate-spin' : ''}`}
+                      className={`w-3 h-3 ${
+                        isFlippingCard || isRedrawingCard ? 'animate-spin' : ''
+                      }`}
                     />
-                    重抽
+                    {isRedrawingCard ? '生成中…' : 'AI 换卡'}
                   </button>
                 )}
               </div>

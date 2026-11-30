@@ -6,9 +6,17 @@ import {
   normalizeBaseUrl,
   resolveLlmConfig,
 } from './llmClient.ts';
-import { validateConditionCardServer } from './gmHandlers.ts';
+import {
+  normalizeAiGeneratedCard,
+  validateConditionCardServer,
+} from './gmHandlers.ts';
 import { RoomStore } from './roomStore.ts';
-import { createSeedDemoSession } from '../data/presets.ts';
+import {
+  DEFAULT_FREEFORM_GENRE_ID,
+  DEFAULT_FREEFORM_GENRE_NAME,
+  UNIVERSAL_CONDITION_CARD_DECK,
+} from '../data/presets.ts';
+import type { StorySession } from '../types/story.ts';
 
 test('resolveLlmConfig reads standard 3-parameter OpenAI-compatible env vars', () => {
   const cfg = resolveLlmConfig({
@@ -85,34 +93,96 @@ test('validateConditionCardServer rejects 111 and matches valid keyword tokens',
   assert.equal(validateConditionCardServer('我端出一盘炒饭', card), true);
 });
 
+test('normalizeAiGeneratedCard parses valid dynamic cards and rejects malformed input', () => {
+  const validKw = normalizeAiGeneratedCard(
+    {
+      type: 'keyword',
+      prompt: '一枚缺了角的玉佩',
+      hint: '把玉佩融入你的行动中。',
+      matchTokens: ['玉佩', '缺了角'],
+    },
+    'test1'
+  );
+  assert.ok(validKw);
+  assert.equal(validKw.type, 'keyword');
+  assert.equal(validKw.label, '必含关键词卡');
+  assert.equal(validKw.prompt, '一枚缺了角的玉佩');
+  assert.equal(
+    validateConditionCardServer('我摸出怀里那枚玉佩拍在案上。', validKw),
+    true
+  );
+
+  const validEv = normalizeAiGeneratedCard(
+    {
+      type: 'event',
+      prompt: '飞船舷窗外突然飘过一头发光的鲸鱼',
+      matchTokens: ['舷窗', '鲸鱼'],
+    },
+    'test2'
+  );
+  assert.ok(validEv);
+  assert.equal(validEv.type, 'event');
+  assert.equal(validEv.label, '突发环境事件');
+
+  assert.equal(normalizeAiGeneratedCard({ type: 'invalid', prompt: 'x' }), null);
+  assert.equal(normalizeAiGeneratedCard(null), null);
+});
+
 test('RoomStore enforces atomic turn lock and prevents simultaneous hijacking', () => {
   const store = new RoomStore();
-  const demo = createSeedDemoSession();
-  store.createOrUpsertRoom(demo);
+  const freeformSession: StorySession = {
+    roomCode: 'FREE88',
+    title: '未命名故事',
+    genreId: DEFAULT_FREEFORM_GENRE_ID,
+    genreName: DEFAULT_FREEFORM_GENRE_NAME,
+    toneGuide: '',
+    prologue: '星港三号泊位飘着一阵焦糖烤栗子的香味。',
+    participants: [
+      {
+        id: 'human-host',
+        name: '陈墨',
+        kind: 'human',
+        isHost: true,
+        personaTitle: '房主',
+        styleTag: '房主',
+        accentHex: '#E53E3E',
+      },
+    ],
+    currentTurnIndex: 0,
+    activeViewerId: 'human-host',
+    isTurnLocked: false,
+    lockedById: null,
+    activeCard: UNIVERSAL_CONDITION_CARD_DECK[0],
+    usedCardIds: [UNIVERSAL_CONDITION_CARD_DECK[0].id],
+    turns: [],
+    endingSuggested: { active: false, reason: '', dismissed: false },
+    finale: null,
+  };
+  store.createOrUpsertRoom(freeformSession);
 
-  const joined = store.joinRoom(demo.roomCode, '周明');
+  const joined = store.joinRoom(freeformSession.roomCode, '周明');
   assert.ok('participant' in joined);
   const friendId = joined.participant.id;
 
   // Host (current turn index 0) acquires lock cleanly
-  const hostId = demo.participants[0].id;
-  const lock1 = store.acquireLock(demo.roomCode, hostId);
+  const hostId = freeformSession.participants[0].id;
+  const lock1 = store.acquireLock(freeformSession.roomCode, hostId);
   assert.ok('room' in lock1);
   assert.equal(lock1.room.session.isTurnLocked, true);
   assert.equal(lock1.room.session.lockedById, hostId);
 
   // Another player attempting to acquire lock gets 409 Conflict
-  const lockConflict = store.acquireLock(demo.roomCode, friendId);
+  const lockConflict = store.acquireLock(freeformSession.roomCode, friendId);
   assert.ok('error' in lockConflict);
   assert.equal(lockConflict.status, 409);
 
   // Non-host friend cannot release host's lock (403)
-  const badUnlock = store.releaseLock(demo.roomCode, friendId);
+  const badUnlock = store.releaseLock(freeformSession.roomCode, friendId);
   assert.ok('error' in badUnlock);
   assert.equal(badUnlock.status, 403);
 
   // Host releases lock cleanly
-  const unlock = store.releaseLock(demo.roomCode, hostId);
+  const unlock = store.releaseLock(freeformSession.roomCode, hostId);
   assert.ok('room' in unlock);
   assert.equal(unlock.room.session.isTurnLocked, false);
 });

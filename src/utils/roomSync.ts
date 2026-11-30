@@ -45,7 +45,14 @@ export async function createSyncedRoom(
 ): Promise<SyncedRoomPayload> {
   const supabase = getSupabaseClient();
   const code = session.roomCode.trim().toUpperCase();
-  const normalizedSession: StorySession = { ...session, roomCode: code };
+  const normalizedSession: StorySession = {
+    ...session,
+    roomCode: code,
+    title: session.title.trim() || '未命名故事',
+    genreId: session.genreId?.trim() || 'freeform',
+    genreName: session.genreName?.trim() || '自由创作',
+    toneGuide: session.toneGuide ?? '',
+  };
 
   if (supabase) {
     const { data, error } = await supabase

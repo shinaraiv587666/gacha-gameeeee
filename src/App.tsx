@@ -9,8 +9,10 @@ import { PlayStage } from './components/PlayStage';
 import { SetupView } from './components/SetupView';
 import { TopBar } from './components/TopBar';
 import {
-  CONDITION_CARD_DECK,
-  createSeedDemoSession,
+  DEFAULT_FREEFORM_GENRE_ID,
+  DEFAULT_FREEFORM_GENRE_NAME,
+  DEFAULT_UNTITLED_STORY,
+  UNIVERSAL_CONDITION_CARD_DECK,
 } from './data/presets';
 import {
   drawConditionCard,
@@ -23,13 +25,13 @@ import {
 import type {
   AppView,
   DiceRollOutcome,
-  GenrePreset,
   Participant,
   PendingResolution,
   StorySession,
   StoryTurn,
 } from './types/story';
 import {
+  requestAiConditionCard,
   requestAiFinale,
   requestAiPolish,
   requestAiTeammateTurn,
@@ -49,7 +51,7 @@ import {
   playSoftClick,
 } from './utils/sound';
 
-const STORAGE_KEY = 'dice_quill_session_v2';
+const STORAGE_KEY = 'dice_quill_session_v3';
 
 function loadSavedSession(): StorySession | null {
   try {
@@ -58,7 +60,7 @@ function loadSavedSession(): StorySession | null {
     const parsed = JSON.parse(raw) as StorySession;
     if (
       parsed &&
-      parsed.title &&
+      parsed.prologue &&
       Array.isArray(parsed.participants) &&
       parsed.participants.length > 0
     ) {
@@ -78,7 +80,7 @@ export default function App() {
   const [clientId] = useState<string>(
     () => `cli-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
   );
-  const [roomCode] = useState<string>(() => generateRoomCode());
+  const [roomCode, setRoomCode] = useState<string>(() => generateRoomCode());
   const [initialJoinCode] = useState<string>(() => {
     const params = new URLSearchParams(window.location.search);
     return (params.get('room') ?? '').trim().toUpperCase();
@@ -86,20 +88,13 @@ export default function App() {
 
   const [session, setSession] = useState<StorySession | null>(() => {
     const params = new URLSearchParams(window.location.search);
-    if (params.get('autostart') === '1') {
-      return createSeedDemoSession();
-    }
     if (params.get('room')) {
       return null;
     }
     return loadSavedSession();
   });
 
-  const [activeView, setActiveView] = useState<AppView>(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('autostart') === '1') return 'stage';
-    return 'setup';
-  });
+  const [activeView, setActiveView] = useState<AppView>('setup');
 
   const [onlineCount, setOnlineCount] = useState<number>(1);
   const [isJoiningRoom, setIsJoiningRoom] = useState<boolean>(false);
@@ -107,6 +102,7 @@ export default function App() {
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
   const [isResolving, setIsResolving] = useState<boolean>(false);
   const [isPolishing, setIsPolishing] = useState<boolean>(false);
+  const [isRedrawingCard, setIsRedrawingCard] = useState<boolean>(false);
   const [isGeneratingFinale, setIsGeneratingFinale] = useState<boolean>(false);
   const [pendingResolution, setPendingResolution] =
     useState<PendingResolution | null>(null);
@@ -131,11 +127,10 @@ export default function App() {
     }
   }, [session]);
 
-  // Register demo/restored room on server & subscribe to real-time updates (Supabase Realtime or WS)
+  // Register room on server & subscribe to real-time updates (Supabase Realtime or WS)
   useEffect(() => {
     if (!activeRoomCode || !session) return;
 
-    // Ensure room exists in the sync backend when loaded via autostart/local restore
     if (roomVersionRef.current === 0) {
       void createSyncedRoom(session)
         .then((res) => {
@@ -155,7 +150,6 @@ export default function App() {
         roomVersionRef.current = version;
         setSession((prev) => {
           if (!prev) return remoteSession;
-          // Preserve each browser tab's own local viewer perspective
           const viewerStillExists =
             prev.activeViewerId === 'spectator' ||
             remoteSession.participants.some(
@@ -195,22 +189,25 @@ export default function App() {
   };
 
   const handleStartStory = (config: {
-    genre: GenrePreset;
     title: string;
     prologue: string;
     participants: Participant[];
   }) => {
     playSoftClick(soundEnabled);
-    const { card, nextUsedIds } = drawConditionCard(CONDITION_CARD_DECK, []);
+    const { card, nextUsedIds } = drawConditionCard(
+      UNIVERSAL_CONDITION_CARD_DECK,
+      []
+    );
     const host =
       config.participants.find((p) => p.isHost) ?? config.participants[0];
 
+    const createdRoomCode = roomCode;
     const newSession: StorySession = {
-      roomCode,
-      title: config.title,
-      genreId: config.genre.id,
-      genreName: config.genre.name,
-      toneGuide: config.genre.toneGuide,
+      roomCode: createdRoomCode,
+      title: config.title.trim() || DEFAULT_UNTITLED_STORY,
+      genreId: DEFAULT_FREEFORM_GENRE_ID,
+      genreName: DEFAULT_FREEFORM_GENRE_NAME,
+      toneGuide: '',
       prologue: config.prologue,
       participants: config.participants,
       currentTurnIndex: 0,
@@ -226,6 +223,7 @@ export default function App() {
 
     roomVersionRef.current = 0;
     setSession(newSession);
+    setRoomCode(generateRoomCode());
     setErrorMessage('');
     setFinaleError('');
     setActiveView('stage');
@@ -236,6 +234,43 @@ export default function App() {
         roomVersionRef.current = res.version;
       })
       .catch(() => {});
+
+    // Proactively request an AI-crafted first card tailored to the host's opening
+    void requestAiConditionCard({
+      session: newSession,
+      excludePrompts: [card.prompt],
+      preferType: 'keyword',
+    })
+      .then(({ card: aiCard }) => {
+        setSession((prev) => {
+          if (
+            !prev ||
+            prev.roomCode !== createdRoomCode ||
+            prev.turns.length > 0 ||
+            prev.isTurnLocked
+          ) {
+            return prev;
+          }
+          const upgraded: StorySession = {
+            ...prev,
+            activeCard: aiCard,
+            usedCardIds: [...prev.usedCardIds, aiCard.id],
+          };
+          void pushSyncedRoomState(
+            upgraded.roomCode,
+            upgraded,
+            roomVersionRef.current
+          )
+            .then((r) => {
+              roomVersionRef.current = r.version;
+            })
+            .catch(() => {});
+          return upgraded;
+        });
+      })
+      .catch(() => {
+        // Fallback universal card is already active
+      });
   };
 
   const handleJoinRoom = async (code: string, nickname: string) => {
@@ -263,17 +298,6 @@ export default function App() {
     } finally {
       setIsJoiningRoom(false);
     }
-  };
-
-  const handleLoadDemo = () => {
-    playSoftClick(soundEnabled);
-    const demo = createSeedDemoSession();
-    roomVersionRef.current = 0;
-    setSession(demo);
-    setErrorMessage('');
-    setFinaleError('');
-    setActiveView('stage');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleAcquireLock = () => {
@@ -330,16 +354,40 @@ export default function App() {
   };
 
   const handleRedrawCard = () => {
-    if (!session) return;
-    const { card, nextUsedIds } = drawConditionCard(
-      CONDITION_CARD_DECK,
-      session.usedCardIds
-    );
-    commitAndSyncSession({
-      ...session,
-      activeCard: card,
-      usedCardIds: nextUsedIds,
-    });
+    if (!session || isRedrawingCard) return;
+    const snapshot = session;
+    setIsRedrawingCard(true);
+    const excludePrompts = [
+      snapshot.activeCard.prompt,
+      ...snapshot.turns.slice(-8).map((t) => t.conditionCard.prompt),
+    ];
+
+    void requestAiConditionCard({
+      session: snapshot,
+      excludePrompts,
+    })
+      .then(({ card: aiCard }) => {
+        commitAndSyncSession({
+          ...snapshot,
+          activeCard: aiCard,
+          usedCardIds: [...snapshot.usedCardIds, aiCard.id],
+        });
+      })
+      .catch(() => {
+        // Fallback to universal genre-agnostic card pool if AI is transiently unavailable
+        const { card, nextUsedIds } = drawConditionCard(
+          UNIVERSAL_CONDITION_CARD_DECK,
+          snapshot.usedCardIds
+        );
+        commitAndSyncSession({
+          ...snapshot,
+          activeCard: card,
+          usedCardIds: nextUsedIds,
+        });
+      })
+      .finally(() => {
+        setIsRedrawingCard(false);
+      });
   };
 
   const handlePolishDraft = async (
@@ -351,8 +399,7 @@ export default function App() {
     try {
       const res = await requestAiPolish({
         draft,
-        genreName: session.genreName,
-        toneGuide: session.toneGuide,
+        prologue: session.prologue,
         conditionCard: session.activeCard,
       });
       playSoftClick(soundEnabled);
@@ -491,10 +538,20 @@ export default function App() {
       activeSession.participants,
       activeSession.currentTurnIndex
     );
-    const { card: nextCard, nextUsedIds } = drawConditionCard(
-      CONDITION_CARD_DECK,
-      activeSession.usedCardIds
-    );
+
+    // Prefer the AI-generated story-tailored nextCard; fallback to universal deck
+    let nextCard = gmOutcome.nextCard;
+    let nextUsedIds = activeSession.usedCardIds;
+    if (nextCard) {
+      nextUsedIds = [...activeSession.usedCardIds, nextCard.id];
+    } else {
+      const drawn = drawConditionCard(
+        UNIVERSAL_CONDITION_CARD_DECK,
+        activeSession.usedCardIds
+      );
+      nextCard = drawn.card;
+      nextUsedIds = drawn.nextUsedIds;
+    }
 
     const nextSession: StorySession = {
       ...activeSession,
@@ -602,7 +659,7 @@ export default function App() {
       session.currentTurnIndex
     );
     const { card, nextUsedIds } = drawConditionCard(
-      CONDITION_CARD_DECK,
+      UNIVERSAL_CONDITION_CARD_DECK,
       session.usedCardIds
     );
     commitAndSyncSession({
@@ -696,7 +753,9 @@ export default function App() {
 
   const handleTopPrimaryAction = () => {
     if (activeView === 'setup') {
-      handleLoadDemo();
+      if (session) {
+        setActiveView('stage');
+      }
     } else if (activeView === 'stage') {
       handleFinishStory();
     } else {
@@ -707,7 +766,9 @@ export default function App() {
 
   const primaryLabel =
     activeView === 'setup'
-      ? '试玩范例局'
+      ? session
+        ? '回到房间'
+        : undefined
       : activeView === 'stage'
       ? '完结颁奖'
       : '新开一局';
@@ -733,7 +794,7 @@ export default function App() {
         className={
           isStageView
             ? 'flex-1 min-h-0 flex flex-col overflow-hidden'
-            : 'flex-1'
+            : 'flex-1 flex flex-col justify-center'
         }
       >
         {activeView === 'setup' && (
@@ -744,7 +805,6 @@ export default function App() {
             joinRoomError={joinRoomError}
             onStartStory={handleStartStory}
             onJoinRoom={handleJoinRoom}
-            onLoadDemo={handleLoadDemo}
           />
         )}
 
@@ -755,6 +815,7 @@ export default function App() {
             soundEnabled={soundEnabled}
             isResolving={isResolving}
             isPolishing={isPolishing}
+            isRedrawingCard={isRedrawingCard}
             pendingResolution={pendingResolution}
             critFailPulseId={critFailPulseId}
             statusMessage={statusMessage}
@@ -787,15 +848,6 @@ export default function App() {
           />
         )}
       </div>
-
-      {!isStageView && (
-        <footer className="border-t border-white/[0.08] mt-16 py-6">
-          <div className="max-w-[1200px] mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#6F7788]">
-            <span>骰笔奇谭 · 高自由度 AI 轻跑团小说接龙</span>
-            <span>OpenAI 兼容服务端主持 · 多人实时房间锁坑 · D20 反转冲击</span>
-          </div>
-        </footer>
-      )}
     </div>
   );
 }

@@ -2,6 +2,7 @@ import {
   formatLlmError,
   generateOpenAICompatJson,
 } from './llmClient.ts';
+import type { ConditionCard } from '../types/story.ts';
 
 export interface HandlerResult {
   status: number;
@@ -31,7 +32,7 @@ export function validateConditionCardServer(
 
   if (card.type === 'keyword') {
     if (normalized.includes(card.prompt)) return true;
-    const core = card.prompt.replace(/^[一两半][盘张本个把件块串条只]/, '');
+    const core = card.prompt.replace(/^[一两半][盘张本个把件块串条只枚份阵句]/, '');
     if (core.length >= 2 && normalized.includes(core)) return true;
     if (Array.isArray(card.matchTokens) && card.matchTokens.length > 0) {
       return card.matchTokens.some(
@@ -47,7 +48,7 @@ export function validateConditionCardServer(
   if (contentOnly.length < 5) return false;
   if (Array.isArray(card.matchTokens) && card.matchTokens.length > 0) {
     return card.matchTokens.some(
-      (tok) => typeof tok === 'string' && normalized.includes(tok)
+      (tok) => typeof tok === 'string' && tok.length >= 1 && normalized.includes(tok)
     );
   }
   const tokens = card.prompt
@@ -57,10 +58,53 @@ export function validateConditionCardServer(
   return tokens.some((tok) => normalized.includes(tok));
 }
 
+/**
+ * Validates and normalizes an AI-generated dynamic condition card so malformed
+ * LLM output can never break card matching or UI rendering.
+ */
+export function normalizeAiGeneratedCard(
+  raw: unknown,
+  seedSuffix: string = String(Date.now())
+): ConditionCard | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const type = obj.type === 'event' ? 'event' : obj.type === 'keyword' ? 'keyword' : null;
+  const prompt = typeof obj.prompt === 'string' ? obj.prompt.trim() : '';
+  if (!type || prompt.length < 2 || prompt.length > 80) return null;
+
+  const hint =
+    typeof obj.hint === 'string' && obj.hint.trim().length > 0
+      ? obj.hint.trim().slice(0, 60)
+      : type === 'keyword'
+      ? '将这个贴合当前剧情的关键词自然融入你的行动或台词中。'
+      : '在你的行动中顺势回应这场贴合当前场景的突发状况。';
+
+  const rawTokens = Array.isArray(obj.matchTokens)
+    ? obj.matchTokens
+        .filter((t): t is string => typeof t === 'string')
+        .map((t) => t.trim())
+        .filter((t) => t.length >= (type === 'keyword' ? 2 : 1) && t.length <= 16)
+    : [];
+
+  // Ensure keyword cards always include the core phrase in matchTokens
+  const dedupedTokens = Array.from(new Set(rawTokens)).slice(0, 6);
+  if (type === 'keyword' && dedupedTokens.length === 0) {
+    const core = prompt.replace(/^[一两半][盘张本个把件块串条只枚份阵句]/, '');
+    if (core.length >= 2) dedupedTokens.push(core);
+  }
+
+  return {
+    id: `ai-card-${seedSuffix}-${Math.random().toString(36).slice(2, 6)}`,
+    type,
+    label: type === 'keyword' ? '必含关键词卡' : '突发环境事件',
+    prompt,
+    hint,
+    matchTokens: dedupedTokens.length > 0 ? dedupedTokens : undefined,
+  };
+}
+
 function formatHistoryContext(
   title: string,
-  genreName: string,
-  toneGuide: string,
   prologue: string,
   recentTurns: Array<{
     turnNumber: number;
@@ -76,12 +120,11 @@ function formatHistoryContext(
 ): string {
   const tail = recentTurns.slice(-8);
   const lines = [
-    `【故事标题】《${title}》`,
-    `【题材与基调】${genreName}（${toneGuide}）`,
-    `【开篇序章】\n${prologue}`,
+    `【当前故事标题】《${title || '未命名故事'}》`,
+    `【房主开篇序章（世界观、时代背景与行文风格的唯一基准）】\n${prologue}`,
   ];
   if (tail.length > 0) {
-    lines.push('【近期剧情记录】');
+    lines.push('【近期接龙剧情记录】');
     for (const t of tail) {
       lines.push(`第 ${t.turnNumber} 回合（${t.authorName}）：${t.playerText}`);
       if (t.gmOutcome) {
@@ -98,13 +141,14 @@ function formatHistoryContext(
   return lines.join('\n\n');
 }
 
+const STYLE_ADAPTATION_RULE =
+  '【完全自由世界观适配原则】本局没有预设固定题材！你必须仔细阅读「房主开篇序章」和近期剧情，自动识别并严格贴合当前故事的真实世界观、时代背景、语言文风与基调（无论是古代武侠、修仙奇幻、硬核科幻、校园恋爱、都市日常、悬疑推理还是纯搞笑脑洞），绝对不要强行套用现代都市怪谈或无关题材的元素。';
+
 export async function handleGmResolve(
   payload: Record<string, unknown>
 ): Promise<HandlerResult> {
   try {
     const title = String(payload.title ?? '未命名故事');
-    const genreName = String(payload.genreName ?? '都市怪谈');
-    const toneGuide = String(payload.toneGuide ?? '');
     const prologue = String(payload.prologue ?? '');
     const recentTurns = Array.isArray(payload.recentTurns)
       ? (payload.recentTurns as Array<{
@@ -168,17 +212,14 @@ export async function handleGmResolve(
 - cardFeedback 必须当场毒舌吐槽玩家敷衍或跑题（点明没带条件卡并被扣除了判定加成），严禁无脑夸奖！
 - gmContinuation 必须体现“因为无视规则/敷衍走神而触发的尴尬惩罚或倒霉后果”，严禁替玩家圆场吹捧！`;
 
-    const contextText = formatHistoryContext(
-      title,
-      genreName,
-      toneGuide,
-      prologue,
-      recentTurns
-    );
+    const contextText = formatHistoryContext(title, prologue, recentTurns);
+    const nextCardPreferType = turnNumber % 3 === 0 ? 'event' : 'keyword';
 
     const userPrompt = `${contextText}
 
 ---
+${STYLE_ADAPTATION_RULE}
+
 【本回合待裁决行动】
 执笔者：${authorName}（第 ${turnNumber} 回合）
 本回合条件卡（${conditionCard.label ?? '条件卡'}）：「${conditionCard.prompt ?? ''}」
@@ -190,18 +231,25 @@ ${cardEnforcementRule}
 【系统掷骰结果】
 D20 最终点数：${safeRoll} / 20（判定等级：${tierLabel}；分档：18-20大成功，11-17成功，6-10勉强过关，1-5大失败）
 
-请你作为《骰笔奇谭》的 AI 轻跑团主持人（GM），严格只输出一个合法 JSON 对象（不要任何 Markdown 解释），包含以下字段：
+请你作为《骰笔奇谭》的 AI 轻跑团主持人（GM），顺着当前故事的世界观与文风完成本回合裁决，并同时结合最新剧情，为下一回合动态生成 1 张高度贴合本局世界观和画风的新条件卡（建议本张优先类型：${nextCardPreferType === 'event' ? 'event 突发环境事件' : 'keyword 必含关键词卡'}，且不能与当前条件卡重复）。
+严格只输出一个合法 JSON 对象（不要任何 Markdown 解释），包含以下字段：
 {
   "cardIntegrated": ${cardMatched ? 'boolean（自然融入为 true，生硬胡扯为 false）' : 'false（系统硬性判定，必须为 false）'},
   "cardFeedback": "string（20-40字，风趣犀利的条件卡点评）",
   "gmContinuation": "string（${lengthGuide}）",
   "criticalTwist": ${
     tier === 'crit_fail'
-      ? '"string（本回合触发1-5点大失败！必须编写55-100字意料之外、笑点密集的离谱反转剧情）"'
+      ? '"string（本回合触发1-5点大失败！必须编写55-100字贴合当前世界观、意料之外且笑点密集的离谱反转剧情）"'
       : '""（未触发大失败，必须为空字符串）'
   },
-  "suggestEnding": "boolean（仅当回合数>=5且刚好到达极佳高潮/团灭收尾点时为 true，否则 false）",
-  "endingReason": "string（suggestEnding 为 true 时写1句理由，否则空字符串）"
+  "suggestEnding": "boolean（仅当回合数>=5且刚好到达极佳高潮/收尾点时为 true，否则 false）",
+  "endingReason": "string（suggestEnding 为 true 时写1句理由，否则空字符串）",
+  "nextCard": {
+    "type": "keyword 或 event",
+    "prompt": "若为 keyword，给出 4-10 字贴合当前世界观的具体物件/意象/概念；若为 event，给出 16-34 字贴合当前场景的突发状况",
+    "hint": "15-28字简短灵感提示",
+    "matchTokens": ["2到4个便于前端自动检测命中的核心词"]
+  }
 }`;
 
     const parsed = await generateOpenAICompatJson<{
@@ -211,15 +259,20 @@ D20 最终点数：${safeRoll} / 20（判定等级：${tierLabel}；分档：18-
       criticalTwist?: string;
       suggestEnding?: boolean;
       endingReason?: string;
+      nextCard?: unknown;
     }>({
       systemPrompt:
-        '你是暗夜怪谈桌游风格、极具幽默感与叙事掌控力的中文轻跑团主持人（GM）。坚持铁面规则：玩家认真写且融入词卡时给出精彩回馈；玩家敷衍、乱输入数字或无视词卡时必须当场毒舌吐槽并执行扣分惩罚剧情，绝不无脑夸奖。在 1-5 点大失败时制造拍案叫绝的离谱反转。必须严格只输出合法 JSON 对象，全部使用简体中文。',
+        '你是极具叙事掌控力与幽默感的中文轻跑团小说主持人（GM）。你没有任何固定题材偏见，总是严格依据房主的开篇序章和现有剧情自动适配世界观、时代背景与行文风格。坚持铁面规则：玩家认真写且融入词卡时给出精彩回馈；玩家敷衍、乱输入数字或无视词卡时必须当场毒舌吐槽并执行扣分惩罚剧情，绝不无脑夸奖。在 1-5 点大失败时制造贴合世界观且拍案叫绝的离谱反转。必须严格只输出合法 JSON 对象，全部使用简体中文。',
       userPrompt,
     });
 
     const finalCardIntegrated = cardMatched
       ? Boolean(parsed.cardIntegrated)
       : false;
+    const nextCard = normalizeAiGeneratedCard(
+      parsed.nextCard,
+      `turn-${turnNumber + 1}`
+    );
 
     return {
       status: 200,
@@ -242,6 +295,7 @@ D20 最终点数：${safeRoll} / 20（判定等级：${tierLabel}；分档：18-
             : undefined,
         suggestEnding: Boolean(parsed.suggestEnding) && turnNumber >= 5,
         endingReason: parsed.endingReason || '',
+        ...(nextCard ? { nextCard } : {}),
       },
     };
   } catch (err: unknown) {
@@ -252,13 +306,105 @@ D20 最终点数：${safeRoll} / 20（判定等级：${tierLabel}；分档：18-
   }
 }
 
+export async function handleAiConditionCard(
+  payload: Record<string, unknown>
+): Promise<HandlerResult> {
+  try {
+    const title = String(payload.title ?? '未命名故事');
+    const prologue = String(payload.prologue ?? '');
+    const recentTurns = Array.isArray(payload.recentTurns)
+      ? (payload.recentTurns as Array<{
+          turnNumber: number;
+          authorName: string;
+          playerText: string;
+          gmOutcome?: {
+            roll: number;
+            tierLabel: string;
+            gmContinuation: string;
+            criticalTwist?: string;
+          };
+        }>)
+      : [];
+    const excludePrompts = Array.isArray(payload.excludePrompts)
+      ? payload.excludePrompts
+          .filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+          .slice(-12)
+      : [];
+    const preferType =
+      payload.preferType === 'event'
+        ? 'event'
+        : payload.preferType === 'keyword'
+        ? 'keyword'
+        : Math.random() < 0.35
+        ? 'event'
+        : 'keyword';
+
+    if (!prologue.trim()) {
+      return {
+        status: 400,
+        body: { error: '缺少故事开头内容，无法生成动态词卡。' },
+      };
+    }
+
+    const contextText = formatHistoryContext(title, prologue, recentTurns);
+
+    const parsed = await generateOpenAICompatJson<Record<string, unknown>>({
+      systemPrompt:
+        '你是中文轻跑团接龙的灵感词卡策划师。你必须完全根据当前故事的开头与最新剧情，量身生成高度契合其世界观、时代背景与画风的条件卡（绝不塞入出戏的无关时代道具）。必须严格只输出合法 JSON 对象。',
+      userPrompt: `${contextText}
+
+---
+${STYLE_ADAPTATION_RULE}
+${
+  excludePrompts.length > 0
+    ? `【避免重复以下已用过的词卡】\n${excludePrompts.map((p) => `- ${p}`).join('\n')}`
+    : ''
+}
+
+请为下一回合生成 1 张极富创意、完全贴合当前故事画风的新条件卡（类型请选择：${
+        preferType === 'event' ? 'event（突发环境事件）' : 'keyword（必含关键词卡）'
+      }）。
+严格输出合法 JSON 对象：
+{
+  "type": "${preferType}",
+  "prompt": "${
+    preferType === 'event'
+      ? '16-34字贴合当前场景的突发环境事件或变故'
+      : '4-10字贴合当前世界观的具体物件、角色或概念关键词'
+  }",
+  "hint": "15-28字简短有趣的灵感引导",
+  "matchTokens": ["2到4个用于检测玩家是否融入该词卡的核心关键词"]
+}`,
+      temperature: 0.95,
+      maxTokens: 450,
+    });
+
+    const card = normalizeAiGeneratedCard(parsed, `dyn-${Date.now()}`);
+    if (!card) {
+      return {
+        status: 500,
+        body: { error: '动态词卡生成格式无效，请重试。' },
+      };
+    }
+
+    return {
+      status: 200,
+      body: { card },
+    };
+  } catch (err: unknown) {
+    return {
+      status: 500,
+      body: { error: formatLlmError(err, 'AI 动态词卡生成失败，请稍后重试。') },
+    };
+  }
+}
+
 export async function handleAiPolish(
   payload: Record<string, unknown>
 ): Promise<HandlerResult> {
   try {
     const draft = typeof payload.draft === 'string' ? payload.draft : '';
-    const genreName = String(payload.genreName ?? '');
-    const toneGuide = String(payload.toneGuide ?? '');
+    const prologue = typeof payload.prologue === 'string' ? payload.prologue : '';
     const conditionCard = (payload.conditionCard ?? {}) as {
       label?: string;
       prompt?: string;
@@ -276,13 +422,16 @@ export async function handleAiPolish(
       editNote?: string;
     }>({
       systemPrompt:
-        '你是中文小说润色编辑。严格尊重作者原意，绝不擅自改写角色的核心决策，也不提前揭晓掷骰结果。只输出合法 JSON 对象。',
-      userPrompt: `【题材与基调】${genreName}（${toneGuide}）
-【本回合条件卡】${conditionCard.label ?? '条件卡'}：「${conditionCard.prompt ?? ''}」
+        '你是中文小说润色编辑。你会根据故事开头自动匹配对应的时代语感与行文风格，严格尊重作者原意，绝不擅自改写角色的核心决策，也不提前揭晓掷骰结果。只输出合法 JSON 对象。',
+      userPrompt: `${
+        prologue.trim()
+          ? `【故事开篇语境（请自动贴合此文风与世界观）】\n${prologue.slice(0, 500)}\n\n`
+          : ''
+      }【本回合条件卡】${conditionCard.label ?? '条件卡'}：「${conditionCard.prompt ?? ''}」
 【玩家原稿】
 ${draft}
 
-请在不改变玩家原本的行动意图、核心情节与关键道具的前提下，优化文字表现力、画面感与节奏，保持自然的小说口吻，不要替玩家擅自决定最终成败。
+请在不改变玩家原本的行动意图、核心情节与关键道具的前提下，贴合本故事的文风优化文字表现力、画面感与节奏，不要替玩家擅自决定最终成败。
 严格输出 JSON：
 {
   "polishedText": "润色后的文本",
@@ -311,8 +460,6 @@ export async function handleAiTeammateTurn(
   try {
     const mode = payload.mode === 'stand_in' ? 'stand_in' : 'teammate';
     const title = String(payload.title ?? '未命名故事');
-    const genreName = String(payload.genreName ?? '都市怪谈');
-    const toneGuide = String(payload.toneGuide ?? '');
     const prologue = String(payload.prologue ?? '');
     const recentTurns = Array.isArray(payload.recentTurns)
       ? (payload.recentTurns as Array<{
@@ -337,27 +484,24 @@ export async function handleAiTeammateTurn(
       prompt?: string;
     };
 
-    const contextText = formatHistoryContext(
-      title,
-      genreName,
-      toneGuide,
-      prologue,
-      recentTurns
-    );
+    const contextText = formatHistoryContext(title, prologue, recentTurns);
 
     const rolePrompt =
       mode === 'stand_in'
-        ? `现在玩家「${participant.name ?? '队友'}」暂时卡壳或掉线，请你作为【AI 续写补位助手】，以自然贴合上下文的第一人称或第三人称口吻，替 TA 写一段 60-110 字的接龙行动，把故事稳稳接下去，并且一定要自然融入本回合条件卡。不要提前写出掷骰结果。`
-        : `现在轮到你作为客串 AI 队友「${participant.name ?? '队友'}（${participant.personaTitle ?? ''}）」接龙。
-人物性格设定：${participant.personaPrompt ?? ''}
-请完全代入你的性格特点，写一段 65-120 字的接龙行动与对话，推动剧情或活跃气氛，并且自然融入本回合条件卡。只写角色“做了什么、说了什么”，不要越权替 GM 写出最终掷骰结果。`;
+        ? `现在玩家「${participant.name ?? '队友'}」暂时卡壳或掉线，请你作为【AI 续写补位助手】，完全顺着当前故事的世界观、时代背景与叙事口吻，替 TA 写一段 60-110 字的接龙行动，把故事稳稳接下去，并且一定要自然融入本回合条件卡。不要提前写出掷骰结果。`
+        : `现在轮到你作为客串 AI 队友「${participant.name ?? '队友'}${
+            participant.personaTitle ? `（${participant.personaTitle}）` : ''
+          }」接龙。
+人物性格设定：${participant.personaPrompt || participant.personaTitle || '性格鲜明、反应机敏的接龙队友'}
+请完全顺应当前故事的世界观与时代背景，同时鲜明展现你的性格特点，写一段 65-120 字的接龙行动与对话，推动剧情或活跃气氛，并且自然融入本回合条件卡。只写角色“做了什么、说了什么”，不要越权替 GM 写出最终掷骰结果。`;
 
     const parsed = await generateOpenAICompatJson<{ actionText?: string }>({
       systemPrompt:
-        '你是中文轻跑团小说接龙的活跃创作者。文笔灵动鲜活、不油腻、不写套话，只描写角色行动与台词，留待 GM 掷骰裁决。严格只输出合法 JSON 对象。',
+        '你是中文轻跑团小说接龙的活跃创作者。你没有固定题材预设，会自动根据房主开头和上下文精准适配故事的真实世界观、时代用词与行文风格。文笔灵动鲜活、不油腻、不写套话，只描写角色行动与台词，留待 GM 掷骰裁决。严格只输出合法 JSON 对象。',
       userPrompt: `${contextText}
 
 ---
+${STYLE_ADAPTATION_RULE}
 【本回合条件卡（${conditionCard.label ?? '条件卡'}）】：「${conditionCard.prompt ?? ''}」
 ${rolePrompt}
 
@@ -386,8 +530,6 @@ export async function handleAiFinale(
 ): Promise<HandlerResult> {
   try {
     const title = String(payload.title ?? '未命名故事');
-    const genreName = String(payload.genreName ?? '都市怪谈');
-    const toneGuide = String(payload.toneGuide ?? '');
     const prologue = String(payload.prologue ?? '');
     const participants = Array.isArray(payload.participants)
       ? (payload.participants as Array<{
@@ -415,9 +557,8 @@ export async function handleAiFinale(
       : [];
 
     const fullStoryLines = [
-      `【原暂定书名】《${title}》`,
-      `【题材】${genreName}（${toneGuide}）`,
-      `【序章】${prologue}`,
+      `【原暂定书名】《${title || '未命名故事'}》`,
+      `【开篇序章】${prologue}`,
       '',
       '【全部回合实录】',
       ...turns.map(
@@ -461,11 +602,11 @@ export async function handleAiFinale(
       }>;
     }>({
       systemPrompt:
-        '你是妙语连珠的文学脱口秀颁奖司仪，擅长精准复盘跑团小说里的名场面、大失败翻车现场与队友骚操作。评语辛辣好玩但温暖有梗，绝不冒犯。必须严格只输出合法 JSON 对象。',
+        '你是妙语连珠的文学脱口秀颁奖司仪，擅长根据故事真实走向与世界观精准复盘跑团小说里的名场面、大失败翻车现场与队友骚操作。评语辛辣好玩但温暖有梗，绝不冒犯。必须严格只输出合法 JSON 对象。',
       userPrompt: `${fullStoryLines.join('\n')}
 
 ---
-故事现在正式完结收官！请你通读全文，为这场跑团接龙主持一场「AI 离谱颁奖礼」，严格输出如下 JSON 结构：
+故事现在正式完结收官！请你通读全文，为这场自由创作跑团接龙主持一场「AI 离谱颁奖礼」（如果原书名是“未命名故事”，请务必起一个极其传神又带梗的新书名），严格输出如下 JSON 结构：
 {
   "absurdTitle": "8-18字离谱新书名（不带书名号）",
   "subtitle": "12-26字腰封推荐语",
@@ -522,7 +663,7 @@ export async function handleAiFinale(
         subtitle: parsed.subtitle || '一场从第一颗骰子就开始失控的文学实验',
         plotSummary:
           parsed.plotSummary ||
-          '众人齐心协力，把一个正经开局写成了不可思议的奇谭。',
+          '众人齐心协力，把一个自由脑洞写成了不可思议的奇谭。',
         climaxNote:
           parsed.climaxNote || '故事在最出人意料的瞬间戛然而止，余味悠长。',
         iconicQuotes: Array.isArray(parsed.iconicQuotes)

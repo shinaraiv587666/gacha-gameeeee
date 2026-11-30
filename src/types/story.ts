@@ -36,6 +36,7 @@ export interface DiceRollOutcome {
   criticalTwist?: string;
   suggestEnding?: boolean;
   endingReason?: string;
+  nextCard?: ConditionCard;
 }
 
 export interface StoryTurn {
@@ -51,18 +52,6 @@ export interface StoryTurn {
   wasPolished?: boolean;
   gmOutcome: DiceRollOutcome;
   createdAt: string;
-}
-
-export interface GenrePreset {
-  id: string;
-  name: string;
-  subtitle: string;
-  defaultTitle: string;
-  openingPrologue: string;
-  altOpenings: string[];
-  coverImage: string;
-  fallbackBg: string;
-  toneGuide: string;
 }
 
 export interface ParticipantAward {

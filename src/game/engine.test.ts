@@ -84,7 +84,7 @@ test('countCharacters excludes whitespace and counts Chinese & Latin chars', () 
 test('getNextTurnIndex wraps cleanly around participant queue', () => {
   const roster: Participant[] = [
     { id: 'p1', name: '房主', kind: 'human', isHost: true, personaTitle: '主笔', styleTag: '房主', accentHex: '#E53E3E' },
-    { id: 'p2', name: '阿哲', kind: 'ai', personaTitle: '毒舌吐槽役', styleTag: 'AI', accentHex: '#10B981' },
+    { id: 'p2', name: '自定义队友', kind: 'ai', personaTitle: '吐槽役', styleTag: 'AI', accentHex: '#10B981' },
   ];
   assert.equal(getNextTurnIndex(roster, 0), 1);
   assert.equal(getNextTurnIndex(roster, 1), 0);
@@ -93,8 +93,8 @@ test('getNextTurnIndex wraps cleanly around participant queue', () => {
 test('removeParticipantFromQueue protects host and adjusts currentTurnIndex', () => {
   const roster: Participant[] = [
     { id: 'host', name: '我', kind: 'human', isHost: true, personaTitle: '房主', styleTag: '房主', accentHex: '#E53E3E' },
-    { id: 'u2', name: '林晚', kind: 'human', personaTitle: '好友', styleTag: '玩家', accentHex: '#3B82F6' },
-    { id: 'ai1', name: '阿哲', kind: 'ai', personaTitle: '毒舌', styleTag: 'AI', accentHex: '#10B981' },
+    { id: 'u2', name: '好友A', kind: 'human', personaTitle: '好友', styleTag: '玩家', accentHex: '#3B82F6' },
+    { id: 'ai1', name: '自定义AI', kind: 'ai', personaTitle: '理性派', styleTag: 'AI', accentHex: '#10B981' },
   ];
   const hostAttempt = removeParticipantFromQueue(roster, 0, 'host');
   assert.equal(hostAttempt.removed, false);
@@ -110,16 +110,17 @@ test('computeSessionStats and exportNovelText produce accurate totals and format
     id: 'c1',
     type: 'keyword',
     label: '必含关键词卡',
-    prompt: '红伞',
+    prompt: '一枚来历不明的旧硬币',
     hint: '',
+    matchTokens: ['旧硬币', '硬币'],
   };
   const session: StorySession = {
     roomCode: 'AB12CD',
-    title: '雨夜便利店',
-    genreId: 'urban',
-    genreName: '都市怪谈',
-    toneGuide: '冷幽默都市怪谈',
-    prologue: '午夜十二点，便利店的自动门自己滑开了。',
+    title: '未命名故事',
+    genreId: 'freeform',
+    genreName: '自由创作',
+    toneGuide: '',
+    prologue: '高塔顶端飘落了一片带着墨香的羽毛。',
     participants: [
       { id: 'host', name: '我', kind: 'human', isHost: true, personaTitle: '房主', styleTag: '房主', accentHex: '#E53E3E' },
     ],

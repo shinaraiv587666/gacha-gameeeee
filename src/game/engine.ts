@@ -88,8 +88,8 @@ export function validateConditionCard(
   if (card.type === 'keyword') {
     if (normalized.includes(card.prompt)) return true;
 
-    // Strip optional leading quantity/measure word like 一盘 / 一张 / 半块 / 一本
-    const core = card.prompt.replace(/^[一两半][盘张本个把件块串条只]/, '');
+    // Strip optional leading quantity/measure word like 一盘 / 一枚 / 半张 / 一份 / 一阵
+    const core = card.prompt.replace(/^[一两半][盘张本个把件块串条只枚份阵句]/, '');
     if (core.length >= 2 && normalized.includes(core)) return true;
 
     // Check explicit semantic tokens if provided (e.g. 炒饭, 优惠券, 怀表)

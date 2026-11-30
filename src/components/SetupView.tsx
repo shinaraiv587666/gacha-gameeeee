@@ -2,20 +2,18 @@ import { useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
-  BookOpen,
+  Bot,
   Check,
   Copy,
   DoorOpen,
-  RefreshCw,
+  Plus,
+  Trash2,
   UserPlus,
   X,
 } from 'lucide-react';
-import {
-  AI_TEAMMATE_PRESETS,
-  GENRE_PRESETS,
-  HERO_TABLETOP_IMAGE,
-} from '../data/presets';
-import type { GenrePreset, Participant } from '../types/story';
+import { DEFAULT_UNTITLED_STORY } from '../data/presets';
+import { countCharacters } from '../game/engine';
+import type { Participant } from '../types/story';
 
 interface SetupViewProps {
   roomCode: string;
@@ -23,16 +21,15 @@ interface SetupViewProps {
   isJoiningRoom?: boolean;
   joinRoomError?: string;
   onStartStory: (config: {
-    genre: GenrePreset;
     title: string;
     prologue: string;
     participants: Participant[];
   }) => void;
   onJoinRoom: (roomCode: string, nickname: string) => Promise<void>;
-  onLoadDemo: () => void;
 }
 
 const HUMAN_ACCENTS = ['#E53E3E', '#3B82F6', '#10B981', '#8B5CF6', '#F59E0B'];
+const AI_ACCENTS = ['#10B981', '#D97706', '#06B6D4', '#A855F7', '#EC4899'];
 
 export function SetupView({
   roomCode,
@@ -41,701 +38,590 @@ export function SetupView({
   joinRoomError = '',
   onStartStory,
   onJoinRoom,
-  onLoadDemo,
 }: SetupViewProps) {
-  const [selectedGenreId, setSelectedGenreId] = useState<string>(
-    GENRE_PRESETS[0].id
-  );
-  const [title, setTitle] = useState<string>(GENRE_PRESETS[0].defaultTitle);
-  const [prologue, setPrologue] = useState<string>(
-    GENRE_PRESETS[0].openingPrologue
-  );
-  const [altIndex, setAltIndex] = useState<number>(0);
+  // Blank initial fields — 100% freeform, zero pre-filled text
+  const [hostName, setHostName] = useState<string>('');
+  const [title, setTitle] = useState<string>('');
+  const [prologue, setPrologue] = useState<string>('');
 
-  const [hostName, setHostName] = useState<string>('林叙');
-  const [participants, setParticipants] = useState<Participant[]>([
-    {
-      id: 'human-host',
-      name: '林叙',
-      kind: 'human',
-      isHost: true,
-      personaTitle: '房主 · 主笔玩家',
-      styleTag: '房主',
-      accentHex: '#E53E3E',
-    },
-    AI_TEAMMATE_PRESETS[0], // 阿哲
-    AI_TEAMMATE_PRESETS[2], // 白小姐
-  ]);
+  // Default pure-human relay: zero pre-added AI teammates
+  const [teammates, setTeammates] = useState<Participant[]>([]);
 
-  const [friendName, setFriendName] = useState<string>('');
-  const [friendError, setFriendError] = useState<string>('');
-  const [formError, setFormError] = useState<string>('');
-  const [copiedInvite, setCopiedInvite] = useState<boolean>(false);
-  const [imgErrors, setImgErrors] = useState<Record<string, boolean>>({});
+  // Lightweight inline add-teammate panels
+  const [addPanelMode, setAddPanelMode] = useState<'none' | 'ai' | 'human'>('none');
+  const [newAiName, setNewAiName] = useState<string>('');
+  const [newAiPersona, setNewAiPersona] = useState<string>('');
+  const [newHumanName, setNewHumanName] = useState<string>('');
+  const [teammateError, setTeammateError] = useState<string>('');
 
-  // Live Multiplayer Room Join Form
-  const [joinCodeInput, setJoinCodeInput] = useState<string>(initialJoinCode);
+  // Join existing room compact strip
+  const [joinCode, setJoinCode] = useState<string>(initialJoinCode);
   const [joinNickname, setJoinNickname] = useState<string>('');
   const [localJoinError, setLocalJoinError] = useState<string>('');
 
-  const selectedGenre =
-    GENRE_PRESETS.find((g) => g.id === selectedGenreId) ?? GENRE_PRESETS[0];
+  // Form validation & invite copy state
+  const [formError, setFormError] = useState<string>('');
+  const [copiedInvite, setCopiedInvite] = useState<boolean>(false);
 
-  const handleSelectGenre = (genre: GenrePreset) => {
-    setSelectedGenreId(genre.id);
-    setTitle(genre.defaultTitle);
-    setPrologue(genre.openingPrologue);
-    setAltIndex(0);
-    setFormError('');
-  };
+  const prologueChars = countCharacters(prologue);
+  const aiCount = teammates.filter((p) => p.kind === 'ai').length;
+  const extraHumanCount = teammates.filter((p) => p.kind === 'human').length;
 
-  const handleCycleOpening = () => {
-    const pool = [selectedGenre.openingPrologue, ...selectedGenre.altOpenings];
-    const next = (altIndex + 1) % pool.length;
-    setAltIndex(next);
-    setPrologue(pool[next]);
-  };
-
-  const handleHostNameChange = (value: string) => {
-    setHostName(value);
-    setParticipants((prev) =>
-      prev.map((p) => (p.isHost ? { ...p, name: value.trim() || '房主' } : p))
-    );
-  };
-
-  const handleAddFriend = () => {
-    const trimmed = friendName.trim();
-    if (!trimmed) {
-      setFriendError('请输入好友昵称后再添加。');
+  const handleAddAiTeammate = () => {
+    const cleanName = newAiName.trim();
+    const cleanPersona = newAiPersona.trim();
+    if (!cleanName) {
+      setTeammateError('请填写 AI 队友的名字。');
       return;
     }
-    if (participants.some((p) => p.name === trimmed)) {
-      setFriendError('队列中已有同名参与者，请换一个昵称。');
+    const existingNames = new Set([
+      hostName.trim(),
+      ...teammates.map((p) => p.name),
+    ]);
+    if (existingNames.has(cleanName)) {
+      setTeammateError('队列中已有同名角色，请换一个名字。');
       return;
     }
-    const humanCount = participants.filter((p) => p.kind === 'human').length;
-    const newHuman: Participant = {
-      id: `human-${Date.now()}`,
-      name: trimmed,
-      kind: 'human',
-      personaTitle: '受邀好友 · 真人玩家',
-      styleTag: '好友',
-      accentHex: HUMAN_ACCENTS[humanCount % HUMAN_ACCENTS.length],
+    const personaSummary = cleanPersona || '性格鲜明、反应机敏的自由接龙队友';
+    const nextAi: Participant = {
+      id: `ai-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: cleanName.slice(0, 16),
+      kind: 'ai',
+      personaTitle: cleanPersona ? cleanPersona.slice(0, 18) : '自定义 AI 队友',
+      personaPrompt: `你叫${cleanName}，你的性格与说话风格设定为：${personaSummary}。`,
+      styleTag: 'AI 客串',
+      accentHex: AI_ACCENTS[aiCount % AI_ACCENTS.length],
     };
-    setParticipants((prev) => [...prev, newHuman]);
-    setFriendName('');
-    setFriendError('');
+    setTeammates((prev) => [...prev, nextAi]);
+    setNewAiName('');
+    setNewAiPersona('');
+    setTeammateError('');
+    setAddPanelMode('none');
   };
 
-  const toggleAiTeammate = (preset: Participant) => {
-    setParticipants((prev) => {
-      const exists = prev.some((p) => p.id === preset.id);
-      if (exists) {
-        return prev.filter((p) => p.id !== preset.id);
-      }
-      return [...prev, preset];
-    });
+  const handleAddHuman = () => {
+    const cleanName = newHumanName.trim();
+    if (!cleanName) {
+      setTeammateError('请输入好友昵称。');
+      return;
+    }
+    const existingNames = new Set([
+      hostName.trim(),
+      ...teammates.map((p) => p.name),
+    ]);
+    if (existingNames.has(cleanName)) {
+      setTeammateError('队列中已有同名玩家，请换一个昵称。');
+      return;
+    }
+    const nextHuman: Participant = {
+      id: `human-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: cleanName.slice(0, 16),
+      kind: 'human',
+      personaTitle: '同屏好友',
+      styleTag: '真人',
+      accentHex: HUMAN_ACCENTS[(extraHumanCount + 1) % HUMAN_ACCENTS.length],
+    };
+    setTeammates((prev) => [...prev, nextHuman]);
+    setNewHumanName('');
+    setTeammateError('');
+    setAddPanelMode('none');
   };
 
-  const moveParticipant = (index: number, direction: -1 | 1) => {
+  const handleRemoveTeammate = (id: string) => {
+    setTeammates((prev) => prev.filter((p) => p.id !== id));
+  };
+
+  const handleMoveTeammate = (index: number, direction: -1 | 1) => {
     const target = index + direction;
-    if (target < 0 || target >= participants.length) return;
-    setParticipants((prev) => {
-      const copy = [...prev];
-      const [item] = copy.splice(index, 1);
-      copy.splice(target, 0, item);
-      return copy;
+    if (target < 0 || target >= teammates.length) return;
+    setTeammates((prev) => {
+      const next = [...prev];
+      const [moved] = next.splice(index, 1);
+      next.splice(target, 0, moved);
+      return next;
     });
-  };
-
-  const removeParticipant = (id: string) => {
-    setParticipants((prev) => prev.filter((p) => p.id !== id || p.isHost));
   };
 
   const handleCopyInvite = () => {
-    const shareUrl = `${window.location.origin}/?room=${roomCode}`;
-    const inviteText = `来《骰笔奇谭》一起暗夜跑团写小说！房间号：${roomCode}，直达链接：${shareUrl}`;
-    navigator.clipboard?.writeText(inviteText).catch(() => {});
+    const inviteUrl = `${window.location.origin}/?room=${roomCode}`;
+    navigator.clipboard
+      ?.writeText(`来《骰笔奇谭》一起自由接龙写小说！房间号：${roomCode}，链接：${inviteUrl}`)
+      .catch(() => {});
     setCopiedInvite(true);
-    setTimeout(() => setCopiedInvite(false), 1800);
+    window.setTimeout(() => setCopiedInvite(false), 2000);
   };
 
-  const handleSubmitJoin = async () => {
-    const code = joinCodeInput.trim().toUpperCase();
-    const nick = joinNickname.trim();
-    if (!code) {
-      setLocalJoinError('请输入房主分享的房间号。');
+  const handleJoinSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanCode = joinCode.trim().toUpperCase();
+    const cleanName = joinNickname.trim();
+    if (!cleanCode) {
+      setLocalJoinError('请输入好友分享的房间号。');
       return;
     }
-    if (!nick) {
-      setLocalJoinError('请输入你的加入昵称。');
+    if (!cleanName) {
+      setLocalJoinError('请输入你的昵称。');
       return;
     }
     setLocalJoinError('');
-    await onJoinRoom(code, nick);
+    await onJoinRoom(cleanCode, cleanName);
   };
 
-  const handleSubmitStart = () => {
-    const cleanTitle = title.trim();
+  const handleStartSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanHost = hostName.trim();
     const cleanPrologue = prologue.trim();
-    if (!cleanTitle) {
-      setFormError('请先填写故事暂定书名。');
+    if (!cleanHost) {
+      setFormError('请先填写你的昵称。');
       return;
     }
     if (!cleanPrologue) {
-      setFormError('请填写开篇序章，或点击“换一个灵感开头”。');
+      setFormError('请先写下你的第一段故事开头。');
       return;
     }
     setFormError('');
+
+    const hostParticipant: Participant = {
+      id: 'human-host',
+      name: cleanHost.slice(0, 16),
+      kind: 'human',
+      isHost: true,
+      personaTitle: '房主',
+      styleTag: '房主',
+      accentHex: HUMAN_ACCENTS[0],
+    };
+
     onStartStory({
-      genre: selectedGenre,
-      title: cleanTitle,
+      title: title.trim() || DEFAULT_UNTITLED_STORY,
       prologue: cleanPrologue,
-      participants: participants.map((p) =>
-        p.isHost ? { ...p, name: hostName.trim() || '房主' } : p
-      ),
+      participants: [hostParticipant, ...teammates],
     });
   };
 
-  const humanCount = participants.filter((p) => p.kind === 'human').length;
-  const aiCount = participants.filter((p) => p.kind === 'ai').length;
-  const displayJoinError = localJoinError || joinRoomError;
+  const displayedJoinError = localJoinError || joinRoomError;
 
   return (
-    <main className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 sm:py-12 space-y-12">
-      {/* Split Noir Tabletop Hero */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-stretch">
-        <div className="lg:col-span-6 flex flex-col justify-between py-2 space-y-6">
-          <div className="space-y-4">
-            <p className="text-xs font-medium tracking-wider text-amber-400">
-              暗夜单线接力 · 多人实时锁坑 · OpenAI 兼容服务端主持
-            </p>
-            <h1 className="font-editorial text-3xl sm:text-5xl font-bold leading-[1.18] tracking-tight text-[#F3F4F6] text-balance">
-              掷一颗骰子，把正经小说写进离谱轨道
-            </h1>
-            <p className="text-base text-[#98A0B0] leading-relaxed max-w-xl">
-              单人带性格各异的 AI 队友开局，或与好友凭房间号实时联机接棒。每回合空投实体词卡、服务端 AI 主持人掷 D20 判定推进，1 至 5 点直接触发意料之外的大失败反转。
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3.5 pt-2">
-            <button
-              type="button"
-              onClick={handleSubmitStart}
-              className="px-6 py-3 text-sm font-semibold text-white bg-rose-600 hover:bg-rose-500 rounded-md transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400"
-            >
-              创建房间并开始接龙
-            </button>
-            <button
-              type="button"
-              onClick={onLoadDemo}
-              className="px-5 py-3 text-sm font-medium text-[#E6E8EE] bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.12] rounded-md transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400"
-            >
-              进入示范剧目（含大失败实录）
-            </button>
-          </div>
-        </div>
-
-        <div className="lg:col-span-6">
-          <div className="relative h-64 sm:h-80 lg:h-full min-h-[290px] w-full overflow-hidden rounded-xl border border-white/[0.1] bg-[#161920]">
-            {!imgErrors.hero ? (
-              <>
-                <img
-                  src={HERO_TABLETOP_IMAGE}
-                  alt="黄铜二十面骰子、钢笔、书稿纸与红色火漆印章摆放在书桌上"
-                  referrerPolicy="no-referrer"
-                  onError={() => setImgErrors((prev) => ({ ...prev, hero: true }))}
-                  className="w-full h-full object-cover brightness-90 contrast-105"
-                />
-                <div
-                  aria-hidden="true"
-                  className="absolute inset-0 bg-gradient-to-t from-[#0F1115]/80 via-transparent to-[#0F1115]/25"
-                />
-              </>
-            ) : (
-              <div className="w-full h-full flex flex-col items-center justify-center p-8 text-center text-[#E6E8EE]">
-                <BookOpen className="w-10 h-10 mb-3 opacity-80" />
-                <p className="font-editorial text-xl">骰笔奇谭 · 暗夜桌游席</p>
-              </div>
-            )}
-          </div>
-        </div>
-      </section>
-
-      {/* Multiplayer Live Room Join Strip */}
+    <main className="max-w-[920px] mx-auto w-full px-4 sm:px-6 py-6 sm:py-9 space-y-5">
+      {/* Compact Entry 1: Join Existing Room */}
       <section
-        aria-label="加入好友联机房间"
-        className="bg-[#161920] border border-amber-400/25 rounded-xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+        aria-label="已有房间号？直接加入"
+        className="rounded-xl bg-[#161922] border border-white/[0.08] px-4 sm:px-5 py-3.5"
       >
-        <div className="space-y-1">
-          <div className="flex items-center gap-2 text-sm font-semibold text-[#F3F4F6]">
-            <DoorOpen className="w-4 h-4 text-amber-400" />
-            <span>已有好友开房？输入房间号实时加入接龙</span>
-          </div>
-          <p className="text-xs text-[#8E96A6]">
-            加入后自动同步完整剧情流与实时锁坑状态，防止多人同时提交冲突。
-          </p>
-        </div>
-
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-          <input
-            type="text"
-            aria-label="输入房间号"
-            data-testid="join-room-code-input"
-            value={joinCodeInput}
-            onChange={(e) => {
-              setJoinCodeInput(e.target.value.toUpperCase());
-              if (localJoinError) setLocalJoinError('');
-            }}
-            placeholder="房间号（如 DICE44）"
-            className="w-full sm:w-40 px-3 py-2 text-xs font-mono uppercase tracking-wider bg-[#0F1115] border border-white/[0.12] rounded-md text-[#F3F4F6] placeholder-[#5B6272] focus:outline-none focus:border-amber-400/70"
-          />
-          <input
-            type="text"
-            aria-label="输入你的联机昵称"
-            data-testid="join-nickname-input"
-            value={joinNickname}
-            onChange={(e) => {
-              setJoinNickname(e.target.value);
-              if (localJoinError) setLocalJoinError('');
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                void handleSubmitJoin();
-              }
-            }}
-            placeholder="你的昵称（如 周明）"
-            className="w-full sm:w-44 px-3 py-2 text-xs bg-[#0F1115] border border-white/[0.12] rounded-md text-[#F3F4F6] placeholder-[#5B6272] focus:outline-none focus:border-amber-400/70"
-          />
-          <button
-            type="button"
-            data-testid="join-room-submit"
-            disabled={isJoiningRoom}
-            onClick={() => void handleSubmitJoin()}
-            className="px-4 py-2 text-xs font-semibold text-[#0F1115] bg-amber-400 hover:bg-amber-300 rounded-md transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
-          >
-            {isJoiningRoom ? '加入中…' : '加入联机房间'}
-          </button>
-        </div>
-      </section>
-      {displayJoinError && (
-        <p className="text-xs text-rose-400 -mt-8 px-1" role="alert">
-          {displayJoinError}
-        </p>
-      )}
-
-      {/* Four-Column Core Mechanics Strip */}
-      <section className="grid grid-cols-2 lg:grid-cols-4 gap-6 border-y border-white/[0.08] py-6">
-        <div>
-          <p className="font-mono text-xs text-amber-400/90 tabular-nums">01 / 自由度</p>
-          <p className="mt-1 font-medium text-[#F3F4F6]">不限时 · 不限字数</p>
-          <p className="mt-1 text-xs text-[#8E96A6] leading-relaxed">
-            一句话动作或长段细腻描写都由 AI 主持自适应承接。
-          </p>
-        </div>
-        <div>
-          <p className="font-mono text-xs text-amber-400/90 tabular-nums">02 / 实时锁坑</p>
-          <p className="mt-1 font-medium text-[#F3F4F6]">多人原子锁定防冲突</p>
-          <p className="mt-1 text-xs text-[#8E96A6] leading-relaxed">
-            支持实时房间同步，卡壳掉线不烂尾，房主随时收回或呼叫 AI 补位。
-          </p>
-        </div>
-        <div>
-          <p className="font-mono text-xs text-rose-400 tabular-nums">03 / D20 判定</p>
-          <p className="mt-1 font-medium text-[#F3F4F6]">铁面词卡 + 大失败反转</p>
-          <p className="mt-1 text-xs text-[#8E96A6] leading-relaxed">
-            每回合空投实体词卡或突发事件，敷衍跑题扣分惩罚，1-5 点触发反转冲击。
-          </p>
-        </div>
-        <div>
-          <p className="font-mono text-xs text-amber-400/90 tabular-nums">04 / 自由收官</p>
-          <p className="mt-1 font-medium text-[#F3F4F6]">AI 离谱结案颁奖礼</p>
-          <p className="mt-1 text-xs text-[#8E96A6] leading-relaxed">
-            随时收官生成离谱新书名、毒舌称号与可导出的暗夜战报海报。
-          </p>
-        </div>
-      </section>
-
-      {/* Section 01: Genre & Opening Setup */}
-      <section className="space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
-          <div>
-            <h2 className="font-editorial text-2xl font-bold text-[#F3F4F6]">
-              01. 选择故事题材与开篇序章
-            </h2>
-            <p className="text-sm text-[#8E96A6] mt-1">
-              选定怪谈或奇谭世界观基调，或直接改写下方的书名与开局场景。
-            </p>
-          </div>
-          <span className="text-xs text-amber-400">
-            当前基调：{selectedGenre.name}
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-          {GENRE_PRESETS.map((genre) => {
-            const isSelected = genre.id === selectedGenreId;
-            return (
-              <button
-                key={genre.id}
-                type="button"
-                onClick={() => handleSelectGenre(genre)}
-                className={`group text-left rounded-xl overflow-hidden bg-[#161920] transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400 ${
-                  isSelected
-                    ? 'ring-2 ring-amber-400 border border-transparent'
-                    : 'border border-white/[0.08] hover:border-white/[0.2]'
-                }`}
-              >
-                <div
-                  className="aspect-[4/3] w-full overflow-hidden relative"
-                  style={{ backgroundColor: genre.fallbackBg }}
-                >
-                  {!imgErrors[genre.id] ? (
-                    <img
-                      src={genre.coverImage}
-                      alt={`${genre.name}题材封面插画`}
-                      referrerPolicy="no-referrer"
-                      onError={() =>
-                        setImgErrors((prev) => ({ ...prev, [genre.id]: true }))
-                      }
-                      className="w-full h-full object-cover scale-[1.12] brightness-90 transition-transform duration-200 group-hover:scale-[1.16]"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center text-[#E6E8EE] font-editorial text-lg">
-                      {genre.name}
-                    </div>
-                  )}
-                </div>
-                <div className="p-4 space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-editorial text-base font-bold text-[#F3F4F6]">
-                      {genre.name}
-                    </span>
-                    <span
-                      className={`text-xs font-medium ${
-                        isSelected ? 'text-amber-400' : 'text-[#6F7788]'
-                      }`}
-                    >
-                      {isSelected ? '已选用' : '选择'}
-                    </span>
-                  </div>
-                  <p className="text-xs text-[#8E96A6] leading-relaxed">
-                    {genre.subtitle}
-                  </p>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Title & Prologue Form */}
-        <div className="bg-[#161920] border border-white/[0.08] rounded-xl p-6 space-y-5">
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-5">
-            <div className="md:col-span-7 space-y-1.5">
-              <label
-                htmlFor="story-title"
-                className="block text-sm font-medium text-[#E6E8EE]"
-              >
-                故事暂定书名
-              </label>
-              <input
-                id="story-title"
-                type="text"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="输入一个暂定书名（完结时 AI 会根据离谱走向重命名）"
-                className="w-full px-3.5 py-2.5 text-sm bg-[#0F1115] border border-white/[0.12] rounded-md text-[#F3F4F6] placeholder-[#5B6272] focus:outline-none focus:border-amber-400/70"
-              />
-            </div>
-
-            <div className="md:col-span-5 space-y-1.5">
-              <label
-                htmlFor="host-nickname"
-                className="block text-sm font-medium text-[#E6E8EE]"
-              >
-                你的笔名（房主）
-              </label>
-              <input
-                id="host-nickname"
-                type="text"
-                value={hostName}
-                onChange={(e) => handleHostNameChange(e.target.value)}
-                placeholder="输入你的称呼"
-                className="w-full px-3.5 py-2.5 text-sm bg-[#0F1115] border border-white/[0.12] rounded-md text-[#F3F4F6] placeholder-[#5B6272] focus:outline-none focus:border-amber-400/70"
-              />
-            </div>
+        <form
+          onSubmit={handleJoinSubmit}
+          className="flex flex-col md:flex-row md:items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-2 text-sm font-medium text-[#E6E8EE] shrink-0">
+            <DoorOpen className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
+            <span>已有房间号？直接加入</span>
           </div>
 
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-4">
-              <label
-                htmlFor="story-prologue"
-                className="block text-sm font-medium text-[#E6E8EE]"
-              >
-                开篇序章（可自由改写，无字数限制）
-              </label>
-              <button
-                type="button"
-                onClick={handleCycleOpening}
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-400 hover:text-amber-300 whitespace-nowrap cursor-pointer"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                换一个灵感开头
-              </button>
-            </div>
-            <textarea
-              id="story-prologue"
-              rows={4}
-              value={prologue}
-              onChange={(e) => setPrologue(e.target.value)}
-              placeholder="写下故事的第一幕场景，留出让大家自由接棒的空间……"
-              className="w-full px-4 py-3 text-sm leading-relaxed font-editorial bg-[#0F1115] border border-white/[0.12] rounded-md text-[#E6E8EE] placeholder-[#5B6272] focus:outline-none focus:border-amber-400/70"
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 flex-1 md:justify-end">
+            <label htmlFor="join-room-code" className="sr-only">
+              输入房间号
+            </label>
+            <input
+              id="join-room-code"
+              type="text"
+              data-testid="join-room-code-input"
+              value={joinCode}
+              onChange={(e) => {
+                setJoinCode(e.target.value.toUpperCase());
+                if (localJoinError) setLocalJoinError('');
+              }}
+              placeholder="输入房间号"
+              maxLength={12}
+              className="sm:w-36 px-3 py-2 text-sm font-mono uppercase tracking-wider bg-[#0F1115] border border-white/[0.11] rounded-md text-[#F3F4F6] placeholder-[#60687A] focus:outline-none focus:border-amber-400/75"
             />
+            <label htmlFor="join-room-nickname" className="sr-only">
+              输入你的昵称
+            </label>
+            <input
+              id="join-room-nickname"
+              type="text"
+              data-testid="join-nickname-input"
+              value={joinNickname}
+              onChange={(e) => {
+                setJoinNickname(e.target.value);
+                if (localJoinError) setLocalJoinError('');
+              }}
+              placeholder="你的昵称"
+              maxLength={16}
+              className="sm:w-36 px-3 py-2 text-sm bg-[#0F1115] border border-white/[0.11] rounded-md text-[#F3F4F6] placeholder-[#60687A] focus:outline-none focus:border-amber-400/75"
+            />
+            <button
+              type="submit"
+              data-testid="join-room-submit"
+              disabled={isJoiningRoom}
+              className="px-4 py-2 text-sm font-semibold text-[#0F1115] bg-amber-400 hover:bg-amber-300 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+            >
+              {isJoiningRoom ? '加入中…' : '进房接龙'}
+            </button>
           </div>
-        </div>
+        </form>
+
+        {displayedJoinError && (
+          <p role="alert" className="mt-2 text-xs text-rose-300">
+            {displayedJoinError}
+          </p>
+        )}
       </section>
 
-      {/* Section 02: Roster & AI Teammates */}
-      <section className="space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+      {/* Main Focal Card: Start a 100% Freeform New Story */}
+      <section
+        aria-label="开始新接龙（房主开房）"
+        className="rounded-xl bg-[#161922] border border-white/[0.09] p-5 sm:p-7"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-white/[0.07]">
           <div>
-            <h2 className="font-editorial text-2xl font-bold text-[#F3F4F6]">
-              02. 编排单线接力队列
-            </h2>
-            <p className="text-sm text-[#8E96A6] mt-1">
-              可单人配 AI 队友开玩，也可添加真人好友或分享房间号邀请好友在线加入。
+            <h1 className="font-editorial text-xl sm:text-2xl font-bold text-[#F3F4F6] tracking-tight">
+              开始新接龙（房主开房）
+            </h1>
+            <p className="text-xs sm:text-sm text-[#8E96A6] mt-1">
+              不限题材、不限字数、不限时——AI 主持人会根据你写的开头自动适配世界观与词卡。
             </p>
           </div>
-          <div className="flex items-center gap-3 text-xs text-[#8E96A6]">
-            <span className="font-mono tabular-nums">房间号 {roomCode}</span>
+
+          <div className="flex items-center gap-2 text-xs text-[#8E96A6] shrink-0">
+            <span className="font-mono tabular-nums text-[#C5CBD6]">
+              房间号 {roomCode}
+            </span>
             <span aria-hidden="true">·</span>
             <button
               type="button"
               onClick={handleCopyInvite}
-              className="inline-flex items-center gap-1 font-medium text-[#E6E8EE] hover:text-amber-400 cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1 text-amber-400 hover:text-amber-300 transition-colors cursor-pointer whitespace-nowrap"
             >
               {copiedInvite ? (
                 <>
-                  <Check className="w-3.5 h-3.5 text-emerald-400" />
-                  已复制房间链接
+                  <Check className="w-3.5 h-3.5" />
+                  已复制邀请
                 </>
               ) : (
                 <>
                   <Copy className="w-3.5 h-3.5" />
-                  复制房间邀请链接
+                  复制邀请链接
                 </>
               )}
             </button>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Current Relay Queue */}
-          <div className="lg:col-span-6 bg-[#161920] border border-white/[0.08] rounded-xl p-6 space-y-5">
-            <div className="flex items-center justify-between">
-              <h3 className="font-editorial text-lg font-bold text-[#F3F4F6]">
-                当前接棒顺序
-              </h3>
-              <span className="text-xs text-[#8E96A6] tabular-nums">
-                共 {participants.length} 位 · 真人 {humanCount} · AI {aiCount}
-              </span>
+        <form onSubmit={handleStartSubmit} className="mt-5 space-y-5">
+          {/* Row 1: Host Nickname (Required) & Story Title (Optional) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-1.5">
+              <label
+                htmlFor="host-nickname-input"
+                className="block text-xs font-medium text-[#C5CBD6]"
+              >
+                你的昵称 <span className="text-rose-400">*</span>
+              </label>
+              <input
+                id="host-nickname-input"
+                type="text"
+                data-testid="host-nickname-input"
+                value={hostName}
+                onChange={(e) => {
+                  setHostName(e.target.value);
+                  if (formError) setFormError('');
+                }}
+                placeholder="输入你在本局的昵称"
+                maxLength={16}
+                className="w-full px-3.5 py-2.5 text-sm bg-[#0F1115] border border-white/[0.11] rounded-lg text-[#F3F4F6] placeholder-[#60687A] focus:outline-none focus:border-amber-400/75"
+              />
             </div>
 
-            <ol className="divide-y divide-white/[0.06]" data-testid="setup-roster">
-              {participants.map((member, index) => (
-                <li
-                  key={member.id}
-                  className="py-3.5 flex items-center justify-between gap-3"
-                >
-                  <div className="flex items-center gap-3.5 min-w-0">
-                    <span className="font-mono text-xs text-[#6F7788] w-6 tabular-nums shrink-0">
-                      0{index + 1}
-                    </span>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="font-medium text-sm text-[#F3F4F6] truncate">
-                          {member.name}
-                        </span>
-                        <span className="text-xs text-[#8E96A6] shrink-0">
-                          {member.kind === 'ai'
-                            ? `AI 队友 · ${member.personaTitle}`
-                            : member.isHost
-                            ? '房主'
-                            : '真人好友'}
-                        </span>
-                      </div>
-                      <p className="text-xs text-[#6F7788] truncate">
-                        {member.styleTag}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => moveParticipant(index, -1)}
-                      disabled={index === 0}
-                      aria-label={`上移 ${member.name}`}
-                      className="p-2 text-[#8E96A6] hover:text-white disabled:opacity-25 cursor-pointer disabled:cursor-not-allowed"
-                    >
-                      <ArrowUp className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => moveParticipant(index, 1)}
-                      disabled={index === participants.length - 1}
-                      aria-label={`下移 ${member.name}`}
-                      className="p-2 text-[#8E96A6] hover:text-white disabled:opacity-25 cursor-pointer disabled:cursor-not-allowed"
-                    >
-                      <ArrowDown className="w-4 h-4" />
-                    </button>
-                    {!member.isHost && (
-                      <button
-                        type="button"
-                        onClick={() => removeParticipant(member.id)}
-                        aria-label={`移出 ${member.name}`}
-                        className="p-2 text-[#6F7788] hover:text-rose-400 cursor-pointer"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    )}
-                  </div>
-                </li>
-              ))}
-            </ol>
-
-            {/* Add Human Friend */}
-            <div className="pt-4 border-t border-white/[0.06] space-y-2">
+            <div className="space-y-1.5">
               <label
-                htmlFor="add-friend-input"
-                className="block text-xs font-medium text-[#98A0B0]"
+                htmlFor="story-title-input"
+                className="block text-xs font-medium text-[#C5CBD6]"
               >
-                预填同屏好友（或开局后把房间号发给好友远程加入）
+                故事标题 <span className="text-[#6F7788] font-normal">（选填）</span>
               </label>
-              <div className="flex gap-2">
-                <input
-                  id="add-friend-input"
-                  type="text"
-                  value={friendName}
-                  onChange={(e) => {
-                    setFriendName(e.target.value);
-                    if (friendError) setFriendError('');
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      handleAddFriend();
-                    }
-                  }}
-                  placeholder="输入好友昵称，如：周明"
-                  className="flex-1 px-3 py-2 text-sm bg-[#0F1115] border border-white/[0.12] rounded-md text-[#F3F4F6] placeholder-[#5B6272] focus:outline-none focus:border-amber-400/70"
-                />
+              <input
+                id="story-title-input"
+                type="text"
+                data-testid="story-title-input"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="留空默认「未命名故事」，结案颁奖时由 AI 起名"
+                maxLength={40}
+                className="w-full px-3.5 py-2.5 text-sm bg-[#0F1115] border border-white/[0.11] rounded-lg text-[#F3F4F6] placeholder-[#60687A] focus:outline-none focus:border-amber-400/75"
+              />
+            </div>
+          </div>
+
+          {/* Row 2: Freeform Story Opening (Core Large Textarea) */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="story-prologue-input"
+                className="block text-xs font-medium text-[#C5CBD6]"
+              >
+                故事开头 <span className="text-rose-400">*</span>
+              </label>
+              <span className="font-mono text-[11px] text-[#6F7788] tabular-nums">
+                {prologueChars} 字 · 无字数限制
+              </span>
+            </div>
+            <textarea
+              id="story-prologue-input"
+              data-testid="story-prologue-input"
+              rows={6}
+              value={prologue}
+              onChange={(e) => {
+                setPrologue(e.target.value);
+                if (formError) setFormError('');
+              }}
+              placeholder="写下你的第一段故事，任何题材和脑洞都可以，大家会顺着你的开头往下接龙…"
+              className="w-full px-4 py-3 text-[15px] font-editorial leading-[1.85] bg-[#0F1115] border border-white/[0.11] rounded-lg text-[#F3F4F6] placeholder-[#60687A] focus:outline-none focus:border-amber-400/75 resize-y"
+            />
+          </div>
+
+          {/* Row 3: Lightweight Teammates Config (Default Pure Human) */}
+          <div className="pt-4 border-t border-white/[0.07] space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs text-[#8E96A6]">
+                <span className="font-medium text-[#C5CBD6]">队友设置</span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  {teammates.length === 0
+                    ? '默认纯真人接龙（开房后分享房间号给好友加入）'
+                    : `当前已配 ${teammates.length} 位队友（真人 ${extraHumanCount} · AI ${aiCount}）`}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={handleAddFriend}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-[#F3F4F6] bg-white/[0.08] hover:bg-white/[0.14] rounded-md transition-colors whitespace-nowrap cursor-pointer"
+                  data-testid="toggle-add-ai-btn"
+                  onClick={() => {
+                    setAddPanelMode((m) => (m === 'ai' ? 'none' : 'ai'));
+                    setTeammateError('');
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap cursor-pointer ${
+                    addPanelMode === 'ai'
+                      ? 'bg-amber-400/15 text-amber-300 border-amber-400/40'
+                      : 'bg-white/[0.04] hover:bg-white/[0.08] text-[#E6E8EE] border-white/[0.1]'
+                  }`}
                 >
-                  <UserPlus className="w-4 h-4" />
-                  添加玩家
+                  <Bot className="w-3.5 h-3.5 text-amber-400" />
+                  添加 AI 客串队友
+                </button>
+                <button
+                  type="button"
+                  data-testid="toggle-add-human-btn"
+                  onClick={() => {
+                    setAddPanelMode((m) => (m === 'human' ? 'none' : 'human'));
+                    setTeammateError('');
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap cursor-pointer ${
+                    addPanelMode === 'human'
+                      ? 'bg-white/[0.12] text-white border-white/[0.25]'
+                      : 'bg-white/[0.03] hover:bg-white/[0.07] text-[#C5CBD6] border-white/[0.09]'
+                  }`}
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  预填同屏好友
                 </button>
               </div>
-              {friendError && (
-                <p className="text-xs text-rose-400" role="alert">
-                  {friendError}
-                </p>
-              )}
-            </div>
-          </div>
-
-          {/* AI Teammate Bench */}
-          <div className="lg:col-span-6 bg-[#161920] border border-white/[0.08] rounded-xl p-6 space-y-5">
-            <div className="flex items-center justify-between">
-              <h3 className="font-editorial text-lg font-bold text-[#F3F4F6]">
-                客串 AI 队友阵容
-              </h3>
-              <span className="text-xs text-[#8E96A6]">
-                点击加入或移出接力队列
-              </span>
             </div>
 
-            <div className="divide-y divide-white/[0.06]">
-              {AI_TEAMMATE_PRESETS.map((preset) => {
-                const active = participants.some((p) => p.id === preset.id);
-                return (
-                  <div
-                    key={preset.id}
-                    className="py-4 first:pt-1 last:pb-1 flex items-start justify-between gap-4"
+            {/* Inline Custom AI Teammate Creator */}
+            {addPanelMode === 'ai' && (
+              <div className="bg-[#0F1115] border border-white/[0.08] rounded-lg p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between text-xs text-[#98A0B0]">
+                  <span>自定义 AI 客串队友（名字与性格完全由你定）</span>
+                  <button
+                    type="button"
+                    aria-label="关闭添加 AI 队友面板"
+                    onClick={() => setAddPanelMode('none')}
+                    className="text-[#6F7788] hover:text-white cursor-pointer"
                   >
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2 text-sm">
-                        <span className="font-semibold text-[#F3F4F6]">
-                          {preset.name}
-                        </span>
-                        <span aria-hidden="true" className="text-[#4B5262]">
-                          ·
-                        </span>
-                        <span className="text-amber-400 font-medium text-xs">
-                          {preset.personaTitle}
-                        </span>
-                        <span aria-hidden="true" className="text-[#4B5262]">
-                          ·
-                        </span>
-                        <span className="text-xs text-[#8E96A6]">
-                          {preset.styleTag}
-                        </span>
-                      </div>
-                      <p className="text-xs text-[#8E96A6] leading-relaxed">
-                        {preset.personaPrompt}
-                      </p>
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    data-testid="custom-ai-name-input"
+                    value={newAiName}
+                    onChange={(e) => {
+                      setNewAiName(e.target.value);
+                      if (teammateError) setTeammateError('');
+                    }}
+                    placeholder="AI 名字（如：话痨账房、失忆剑客）"
+                    maxLength={16}
+                    className="sm:w-44 px-3 py-2 text-xs sm:text-sm bg-[#161922] border border-white/[0.1] rounded-md text-[#F3F4F6] placeholder-[#60687A] focus:outline-none focus:border-amber-400/75"
+                  />
+                  <input
+                    type="text"
+                    data-testid="custom-ai-persona-input"
+                    value={newAiPersona}
+                    onChange={(e) => setNewAiPersona(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddAiTeammate();
+                      }
+                    }}
+                    placeholder="性格与说话风格（如：爱拆台但讲义气、动不动就脑补阴谋…）"
+                    maxLength={80}
+                    className="flex-1 px-3 py-2 text-xs sm:text-sm bg-[#161922] border border-white/[0.1] rounded-md text-[#F3F4F6] placeholder-[#60687A] focus:outline-none focus:border-amber-400/75"
+                  />
+                  <button
+                    type="button"
+                    data-testid="confirm-add-ai-btn"
+                    onClick={handleAddAiTeammate}
+                    className="inline-flex items-center justify-center gap-1 px-3.5 py-2 text-xs sm:text-sm font-medium text-[#0F1115] bg-[#E6E8EE] hover:bg-white rounded-md whitespace-nowrap cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    加入队列
+                  </button>
+                </div>
+                {teammateError && (
+                  <p role="alert" className="text-xs text-rose-300">
+                    {teammateError}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* Inline Local Co-op Human Creator */}
+            {addPanelMode === 'human' && (
+              <div className="bg-[#0F1115] border border-white/[0.08] rounded-lg p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between text-xs text-[#98A0B0]">
+                  <span>预填同屏好友（远程好友开房后凭房间号加入即可）</span>
+                  <button
+                    type="button"
+                    aria-label="关闭添加好友面板"
+                    onClick={() => setAddPanelMode('none')}
+                    className="text-[#6F7788] hover:text-white cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    data-testid="local-human-name-input"
+                    value={newHumanName}
+                    onChange={(e) => {
+                      setNewHumanName(e.target.value);
+                      if (teammateError) setTeammateError('');
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddHuman();
+                      }
+                    }}
+                    placeholder="输入同屏好友昵称"
+                    maxLength={16}
+                    className="flex-1 px-3 py-2 text-xs sm:text-sm bg-[#161922] border border-white/[0.1] rounded-md text-[#F3F4F6] placeholder-[#60687A] focus:outline-none focus:border-amber-400/75"
+                  />
+                  <button
+                    type="button"
+                    data-testid="confirm-add-human-btn"
+                    onClick={handleAddHuman}
+                    className="inline-flex items-center gap-1 px-3.5 py-2 text-xs sm:text-sm font-medium text-[#0F1115] bg-[#E6E8EE] hover:bg-white rounded-md whitespace-nowrap cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    添加
+                  </button>
+                </div>
+                {teammateError && (
+                  <p role="alert" className="text-xs text-rose-300">
+                    {teammateError}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* Added Teammates List (Clean hairline rows, only rendered if added) */}
+            {teammates.length > 0 && (
+              <ol
+                data-testid="setup-roster"
+                className="divide-y divide-white/[0.06] border-t border-white/[0.06]"
+              >
+                {teammates.map((p, idx) => (
+                  <li
+                    key={p.id}
+                    className="py-2.5 flex items-center justify-between gap-3 text-sm"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="font-mono text-[11px] text-[#6F7788] tabular-nums w-5 shrink-0">
+                        {String(idx + 2).padStart(2, '0')}
+                      </span>
+                      <span className="font-medium text-[#F3F4F6] truncate">
+                        {p.name}
+                      </span>
+                      <span className="text-xs text-[#8E96A6] truncate">
+                        {p.kind === 'ai'
+                          ? `AI 队友 · ${p.personaTitle}`
+                          : '真人好友'}
+                      </span>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => toggleAiTeammate(preset)}
-                      aria-label={
-                        active
-                          ? `移出 AI 队友 ${preset.name}`
-                          : `加入 AI 队友 ${preset.name}`
-                      }
-                      className={`px-3.5 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                        active
-                          ? 'bg-amber-400 text-[#0F1115] hover:bg-amber-300'
-                          : 'bg-white/[0.05] text-[#E6E8EE] border border-white/[0.12] hover:border-white/[0.28]'
-                      }`}
-                    >
-                      {active ? '已在队列' : '加入队列'}
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        aria-label={`上移 ${p.name}`}
+                        disabled={idx === 0}
+                        onClick={() => handleMoveTeammate(idx, -1)}
+                        className="p-1 text-[#7D8596] hover:text-white disabled:opacity-30 cursor-pointer"
+                      >
+                        <ArrowUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`下移 ${p.name}`}
+                        disabled={idx === teammates.length - 1}
+                        onClick={() => handleMoveTeammate(idx, 1)}
+                        className="p-1 text-[#7D8596] hover:text-white disabled:opacity-30 cursor-pointer"
+                      >
+                        <ArrowDown className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`移出 ${p.name}`}
+                        onClick={() => handleRemoveTeammate(p.id)}
+                        className="p-1 text-[#7D8596] hover:text-rose-400 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            )}
           </div>
-        </div>
-      </section>
 
-      {/* Bottom Launch Bar */}
-      <section className="border-t border-white/[0.08] pt-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <p className="text-sm font-medium text-[#F3F4F6]">
-            准备就绪：《{title.trim() || '未命名故事'}》
-          </p>
-          <p className="text-xs text-[#8E96A6]">
-            {selectedGenre.name} · {participants.length} 位接力成员 · 不限字数与回合 · 支持实时房间锁坑同步
-          </p>
           {formError && (
-            <p className="text-xs text-rose-400 font-medium" role="alert">
+            <div
+              role="alert"
+              data-testid="setup-form-error"
+              className="rounded-lg bg-rose-950/60 border border-rose-500/35 px-3.5 py-2 text-xs text-rose-200"
+            >
               {formError}
-            </p>
+            </div>
           )}
-        </div>
-        <button
-          type="button"
-          onClick={handleSubmitStart}
-          className="px-7 py-3 text-sm font-semibold text-white bg-rose-600 hover:bg-rose-500 rounded-md transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400"
-        >
-          开始接龙
-        </button>
+
+          {/* Primary Action Footer */}
+          <div className="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <p className="text-xs text-[#6F7788]">
+              开局后随时可在舞台中呼叫 AI 补位、重抽动态词卡或提前完结颁奖。
+            </p>
+            <button
+              type="submit"
+              data-testid="start-story-submit"
+              className="px-6 py-2.5 text-sm font-semibold text-white bg-rose-600 hover:bg-rose-500 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              创建房间并开始接龙
+            </button>
+          </div>
+        </form>
       </section>
     </main>
   );

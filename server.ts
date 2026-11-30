@@ -6,6 +6,7 @@ import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
 import { WebSocketServer, WebSocket } from 'ws';
 import {
+  handleAiConditionCard,
   handleAiFinale,
   handleAiPolish,
   handleAiTeammateTurn,
@@ -63,6 +64,13 @@ async function startServer() {
     return res.status(result.status).json(result.body);
   });
 
+  app.post('/api/ai/condition-card', async (req, res) => {
+    const result = await handleAiConditionCard(
+      (req.body ?? {}) as Record<string, unknown>
+    );
+    return res.status(result.status).json(result.body);
+  });
+
   // =========================================================================
   // 2. Multiplayer Room & Atomic Turn-Lock APIs (WebSocket-broadcasted)
   // =========================================================================
@@ -72,7 +80,14 @@ async function startServer() {
       if (!session || !session.roomCode || !Array.isArray(session.participants)) {
         return res.status(400).json({ error: '房间初始数据格式无效。' });
       }
-      const room = roomStore.createOrUpsertRoom(session);
+      const normalizedSession: StorySession = {
+        ...session,
+        title: session.title?.trim() || '未命名故事',
+        genreId: session.genreId?.trim() || 'freeform',
+        genreName: session.genreName?.trim() || '自由创作',
+        toneGuide: session.toneGuide ?? '',
+      };
+      const room = roomStore.createOrUpsertRoom(normalizedSession);
       const onlineCount = Math.max(1, roomStore.getOnlineCount(room.roomCode));
       broadcastRoomEvent(room.roomCode, {
         type: 'room:state',

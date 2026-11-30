@@ -6,7 +6,7 @@ interface TopBarProps {
   hasFinale: boolean;
   onNavigate: (view: AppView) => void;
   onPrimaryAction: () => void;
-  primaryLabel: string;
+  primaryLabel?: string;
 }
 
 export function TopBar({
@@ -18,14 +18,14 @@ export function TopBar({
   primaryLabel,
 }: TopBarProps) {
   const navItems: Array<{ id: AppView; label: string; disabled?: boolean }> = [
-    { id: 'setup', label: '开局设定' },
+    { id: 'setup', label: '开房 / 进房' },
     { id: 'stage', label: '接龙舞台', disabled: !hasActiveSession },
     { id: 'finale', label: '结案颁奖', disabled: !hasActiveSession && !hasFinale },
   ];
 
   return (
     <header className="border-b border-white/[0.08] bg-[#0F1115]/95 backdrop-blur-md sticky top-0 z-30 shrink-0">
-      <div className="max-w-[1200px] mx-auto px-3 sm:px-6 h-13 sm:h-14 flex items-center justify-between gap-2 sm:gap-8">
+      <div className="max-w-[1040px] mx-auto px-4 sm:px-6 h-13 sm:h-14 flex items-center justify-between gap-4 sm:gap-8">
         {/* Zone 1: Brand Wordmark */}
         <button
           type="button"
@@ -35,10 +35,10 @@ export function TopBar({
           骰笔奇谭
         </button>
 
-        {/* Zone 2: Clean Navigation Links (No Architecture/Docs tab) */}
+        {/* Zone 2: Clean Navigation Links */}
         <nav
           aria-label="主导航"
-          className="flex items-center gap-4 sm:gap-8 overflow-x-auto no-scrollbar"
+          className="flex items-center gap-5 sm:gap-8 overflow-x-auto no-scrollbar"
         >
           {navItems.map((item) => {
             const isActive = activeView === item.id;
@@ -68,15 +68,17 @@ export function TopBar({
           })}
         </nav>
 
-        {/* Zone 3: Single Primary Action */}
-        <div className="shrink-0">
-          <button
-            type="button"
-            onClick={onPrimaryAction}
-            className="px-3 sm:px-4 py-1.5 text-xs sm:text-sm font-medium text-[#0F1115] bg-[#E6E8EE] hover:bg-white rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400"
-          >
-            {primaryLabel}
-          </button>
+        {/* Zone 3: Contextual Primary Action (hidden on blank setup) */}
+        <div className="shrink-0 min-w-[76px] flex justify-end">
+          {primaryLabel ? (
+            <button
+              type="button"
+              onClick={onPrimaryAction}
+              className="px-3 sm:px-4 py-1.5 text-xs sm:text-sm font-medium text-[#0F1115] bg-[#E6E8EE] hover:bg-white rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400"
+            >
+              {primaryLabel}
+            </button>
+          ) : null}
         </div>
       </div>
     </header>

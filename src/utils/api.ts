@@ -35,8 +35,6 @@ export async function requestGmResolve(params: {
 }): Promise<DiceRollOutcome> {
   return postJson<DiceRollOutcome>('/api/gm/resolve', {
     title: params.session.title,
-    genreName: params.session.genreName,
-    toneGuide: params.session.toneGuide,
     prologue: params.session.prologue,
     recentTurns: params.session.turns,
     authorName: params.authorName,
@@ -48,10 +46,23 @@ export async function requestGmResolve(params: {
   });
 }
 
+export async function requestAiConditionCard(params: {
+  session: Pick<StorySession, 'title' | 'prologue' | 'turns' | 'activeCard'>;
+  excludePrompts?: string[];
+  preferType?: 'keyword' | 'event';
+}): Promise<{ card: ConditionCard }> {
+  return postJson<{ card: ConditionCard }>('/api/ai/condition-card', {
+    title: params.session.title,
+    prologue: params.session.prologue,
+    recentTurns: params.session.turns,
+    excludePrompts: params.excludePrompts ?? [params.session.activeCard.prompt],
+    preferType: params.preferType,
+  });
+}
+
 export async function requestAiPolish(params: {
   draft: string;
-  genreName: string;
-  toneGuide: string;
+  prologue: string;
   conditionCard: ConditionCard;
 }): Promise<{ polishedText: string; editNote: string }> {
   return postJson<{ polishedText: string; editNote: string }>(
@@ -69,8 +80,6 @@ export async function requestAiTeammateTurn(params: {
   return postJson<{ actionText: string }>('/api/ai/teammate-turn', {
     mode: params.mode,
     title: params.session.title,
-    genreName: params.session.genreName,
-    toneGuide: params.session.toneGuide,
     prologue: params.session.prologue,
     recentTurns: params.session.turns,
     participant: params.participant,
@@ -83,8 +92,6 @@ export async function requestAiFinale(params: {
 }): Promise<FinaleReport> {
   return postJson<FinaleReport>('/api/ai/finale', {
     title: params.session.title,
-    genreName: params.session.genreName,
-    toneGuide: params.session.toneGuide,
     prologue: params.session.prologue,
     participants: params.session.participants,
     turns: params.session.turns as StoryTurn[],
