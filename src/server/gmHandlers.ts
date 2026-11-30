@@ -168,6 +168,9 @@ function formatHistoryContext(
     gmOutcome?: {
       roll: number;
       tierLabel: string;
+      comment?: string;
+      expansion?: string;
+      twist?: string;
       gmContinuation: string;
       criticalTwist?: string;
     };
@@ -183,10 +186,12 @@ function formatHistoryContext(
     for (const t of tail) {
       lines.push(`第 ${t.turnNumber} 回合（${t.authorName}）：${t.playerText}`);
       if (t.gmOutcome) {
+        const expText = t.gmOutcome.expansion || t.gmOutcome.gmContinuation;
+        const twistText = t.gmOutcome.twist || t.gmOutcome.criticalTwist;
         lines.push(
-          `[画面记录 ${t.gmOutcome.roll} · ${t.gmOutcome.tierLabel}] ${t.gmOutcome.gmContinuation}${
-            t.gmOutcome.criticalTwist
-              ? ` 【动作失误】${t.gmOutcome.criticalTwist}`
+          `[画面扩写] ${expText}${
+            twistText
+              ? `\n[大失败反转 · Roll ${t.gmOutcome.roll}] ${twistText}`
               : ''
           }`
         );
@@ -213,6 +218,9 @@ export async function handleGmResolve(
           gmOutcome?: {
             roll: number;
             tierLabel: string;
+            comment?: string;
+            expansion?: string;
+            twist?: string;
             gmContinuation: string;
             criticalTwist?: string;
           };
@@ -257,89 +265,103 @@ export async function handleGmResolve(
     const safeRoll = cardMatched ? rawRoll : Math.max(1, rawRoll - 4);
     const { tier, tierLabel } = classifyRollServer(safeRoll);
     const isCritFail = tier === 'crit_fail';
+    const inputLength = playerText.replace(/\s+/g, '').length;
+    const expansionRange =
+      inputLength <= 25
+        ? '30~50 字（玩家写得短，扩写必须更精炼，宁缺毋滥）'
+        : inputLength <= 60
+        ? '45~65 字（贴合玩家篇幅，简练白描）'
+        : '55~80 字（短句分明，不冗长）';
+
+    const recentExpansionNotes = recentTurns
+      .slice(-2)
+      .map((t) => t.gmOutcome?.expansion || t.gmOutcome?.gmContinuation || '')
+      .filter(Boolean);
+    const antiRepeatNote =
+      recentExpansionNotes.length > 0
+        ? `【防重复提醒】前两回合已写过的画面细节（如已反复描过的旧道具/角落物件）本回合严禁再拿出来凑字数，除非玩家本回合明确再次提及。`
+        : '';
 
     const cardEnforcementRule = isEventCard
       ? cardMatched
-        ? `【突发环境事件（仅作背景提示，不走字符串扣分）】当前环境背景为「${conditionCard.prompt ?? ''}」。不要求玩家复读原文，严禁以没包含原句为由扣分或指责；只用白描扩写玩家写下的这一瞬间画面，顶部短评 <=15 字、克制平实。`
-        : `【系统判定：无效敷衍输入（已扣 4 点 → ${safeRoll} 点）】玩家输入了纯数字或乱码。cardIntegrated 必须为 false；cardFeedback <=15 字平实点明无效输入扣分；gmContinuation 仅用 50~90 字冷静白描人物在原地停顿或动作没接上的静态细节，严禁新增设定、角色或外部变故。`
+        ? `【场景背景提示】当前背景为「${conditionCard.prompt ?? ''}」，无需精确匹配，按玩家本回合动作自然评价与白描即可。`
+        : `【无效敷衍输入（已扣 4 点 → ${safeRoll} 点）】玩家提交了纯数字或乱码。cardIntegrated 必须为 false；comment 用 <=15 字带冷幽默吐槽其敷衍（不要机械说“未包含关键词扣四点”）；expansion 用 30~45 字平实白描原地停顿的画面。`
       : cardMatched
-      ? `【关键词 Assert 校验：已命中】玩家已带入「${conditionCard.prompt ?? ''}」。cardFeedback 写一句 <=15 字的冷面平实短评（禁用感叹号和夸奖词）。`
-      : `【关键词 Assert 校验：未命中（原骰 ${rawRoll} 扣 4 点 → 最终 ${safeRoll} 点）】
-玩家未带入必含词「${conditionCard.prompt ?? ''}」。
+      ? `【关键词 Assert 校验：已命中「${conditionCard.prompt ?? ''}」】comment 用 <=15 字、带一点冷幽默点评玩家这句接龙的切入点或脑洞，克制不尬夸。`
+      : `【关键词 Assert 校验：未命中「${conditionCard.prompt ?? ''}」（原骰 ${rawRoll} 扣 4 点 → 最终 ${safeRoll} 点）】
 - cardIntegrated 必须为 false；
-- cardFeedback 严格 <=15 字，平实点破未带词扣分（禁感叹号，禁夸奖）；
-- gmContinuation 仍严格遵守白描与不越权铁律，只写人物做当前动作时略有迟滞或停顿的客观画面（50~90 字），严禁新增人物、线索或外部危机。`;
+- comment 严格 <=15 字，用一点冷幽默点出玩家跑偏或漏带词的切入点（例如“思路挺野，就是忘带暗号了。”），绝对禁止机械复读“未包含关键词扣四点”或“未含某词扣四点”；
+- expansion 仍严格忠实于玩家原文进行白描扩写，不借机乱加新设定或惩罚剧情（若触发 1~5 点大失败，才把突发反转放在 twist 里）。`;
 
-    const rollModeInstruction = isCritFail
-      ? `【大失败判定（1~5 点 CRASH）】
-同样用冷静克制的白描，只写玩家当前这一个动作本身在执行时的日常小翻车（例如手指没抓稳、鞋底滑了一下、手肘磕到边角、纸页没捏住、杯口歪了一寸）。
-- 严禁夸张搞笑腔、严禁戏谑吐槽；
-- 严禁引入任何外部突发危机、新物品、新角色或后续剧情；
-- 画面必须死死定格在这个日常小失误刚发生的瞬间。`
-      : `【正常判定（6~20 点）】
-严格忠实于玩家输入的内容，仅用白描把玩家写下的这一瞬间的静态或动态画面补足，定格在玩家写完的当前瞬间，不往前推进半步。`;
+    const twistInstruction = isCritFail
+      ? `【大失败专属：必须生成 twist（最终点数 ${safeRoll}/20，落入 1~5 点大失败区间）】
+- 在独立字段 "twist" 中写 50~90 字：紧贴当前故事的世界观与当下场景，用克制利落的白描写出一个“意料之外但合乎逻辑”的突发事件或剧情急转弯，打破当前局面，把锅精准甩给下一位接棒的玩家。
+- 严禁跳戏乱入玄幻、修仙、灵异或霸总言情等网文套路；严禁夸张搞笑腔。
+- 注意：expansion 与 twist 严格职责分离——expansion 只忠实扩写玩家动作本身（不提前剧透反转），twist 才负责在骰子落地大失败后引爆突发事件。`
+      : `【非大失败（最终点数 ${safeRoll}/20，落入 6~20 点正常区间）】
+- 独立字段 "twist" 必须严格为空字符串 ""，绝对禁止生成任何突发事件或剧情反转！`;
 
     const contextText = formatHistoryContext(title, prologue, recentTurns);
-    const nextCardPreferType = turnNumber % 3 === 0 ? 'event' : 'keyword';
 
     const userPrompt = `${contextText}
 
 ---
 ${STYLE_ADAPTATION_RULE}
 
-【本回合待扩写画面】
+【本回合待处理内容】
 作者：${authorName}（第 ${turnNumber} 回合）
-本回合${isEventCard ? '环境背景提示（非精确匹配）' : '必含关键词 Assert'}：「${conditionCard.prompt ?? ''}」
+本回合必含关键词 Assert：「${conditionCard.prompt ?? ''}」
 玩家原文：
 「${playerText}」
 
 ${cardEnforcementRule}
 
-【D20 判定结果】
+【D20 掷骰判定（服务端已结算）】
 最终点数：${safeRoll} / 20（档位：${tierLabel}）
-${rollModeInstruction}
+${twistInstruction}
 
-【一、严禁越权（剧情边界铁律）】
-1. 严禁新增玩家未提及的任何新设定、新线索、新物品或新角色（玩家没写到的东西一个都不能多出来）。
-2. 严禁替人物决定后续反应、情绪转折、立场，严禁替任何角色开口说一句新台词。
-3. 严禁推进时间线或制造悬念，严禁使用“就在这时……”“他正要开口……”“突然……”“门外传来……”“下一秒……”等推进或悬念句式收尾；必须定格在玩家写完的当前瞬间。
-
-【二、严格采用“白描手法”扩写（文风铁律）】
-1. gmContinuation 严格控制在 50~90 字，短句为主，平实洗练，只用具体、克制的名词和动词来还原画面与动作细节。
-2. 严禁使用华丽形容词、堆砌修饰语和情绪渲染。
-3. 严禁使用比喻、拟人、排比等修辞（禁止“像……”“仿佛”“宛如”“如同”），严禁剖析人物内心活动（禁止“心里”“觉得”“暗想”“意识到”“不由得”）；只写肉眼可见的肢体微动作、衣物褶皱、光线落点、物体质感、声响等客观细节。
-4. 严禁使用网文/言情常见词汇（如“瞳孔地震”“嘴角勾起”“眼神骤冷”“气息一滞”“空气凝固”“修长”“深邃”“凌厉”“泛起涟漪”等）。
-5. cardFeedback 严格控制在 15 字以内，冷面平实，禁用感叹号（！）和夸夸词。
-6. nextCard 若为 keyword，prompt 严格为 2~5 字具体词或短语（禁长句）；若为 event，写 14~28 字环境变化，matchTokens 只给 1 个 2~4 字核心词。
+【解耦字段文风铁律（必须逐条遵守）】
+1. comment（主持人评价，第 1 层）：
+   - 严格 15 字以内，克制、带一点冷幽默，点评玩家这句接龙的切入点或脑洞。
+   - 禁用感叹号（！）和油腻夸夸词（如“丝滑”“满分”“拉满”“太绝了”）。
+   - 严禁机械复读“未包含关键词扣四点”“关键词已命中”等模板废话。
+2. expansion（自然活人感白描扩写，第 2 层）：
+   - 绝对忠实于玩家本回合输入，严禁决定或推动剧情方向，严禁新增玩家未提及的设定、物品、线索、角色或新台词，严禁推进时间线或制造悬念（禁用“就在这时”“突然”“门外传来”等句式）。
+   - 篇幅灵活控制：${expansionRange}。
+   - 自然、有活人感的白描：短句为主，写具体动作、日常姿态、光线与声响；禁用华丽形容词、比喻/拟人/排比、内心剖析和网文套话。
+   - **严禁生硬的生理/解剖词汇**（禁用：指腹、虎口、指节、喉结、锁骨、肌腱、腕骨、耳廓、瞳孔、肩胛骨、颧骨、筋脉、掌纹；改用日常口语词汇如手、手指、手腕、肩膀、杯边、袖口）。
+   - ${antiRepeatNote || '严禁重复堆砌无意义的道具细节。'}
+3. twist（仅大失败 1~5 点生成，第 4 层）：
+   - 若点数 6~20：必须为 ""。
+   - 若点数 1~5：50~90 字克制利落的白描，写紧贴当前世界观与场景的意外突发事件/剧情急转弯，打破局面并把锅留给下家，禁网文玄幻/言情跳戏。
+4. nextCard（下一回合词卡）：
+   - 固定为 keyword 类型（已关闭随机环境事件卡），prompt 必须严格是 2~5 字贴合当前画风的具体名词或短语（禁长句），且不要与本回合及前几回合重复。
 
 严格只输出一个合法 JSON 对象（不要 Markdown 代码块外文字）：
 {
   "cardIntegrated": ${cardMatched ? 'true' : 'false'},
-  "cardFeedback": "string（严格<=15字，冷面平实短评，禁感叹号与夸奖）",
-  "gmContinuation": "string（严格50~90字，纯客观白描，短句，只写当前瞬间的可见动作/衣褶/光线/声响，严禁新增设定、新线索、新台词或推进时间线）",
-  "criticalTwist": ${
+  "comment": "string（严格<=15字，克制冷幽默点评切入点/脑洞，禁感叹号与机械复读扣分话术）",
+  "expansion": "string（${expansionRange}，自然活人感白描，短句，禁生理/解剖词汇，禁新增物品/线索/台词/悬念，不推动剧情）",
+  "twist": ${
     isCritFail
-      ? '"string（大失败1~5点：严格20~35字，冷静克制的白描，只补写当前这一动作本身的日常小翻车细节如打滑/没抓稳/磕到边角，禁搞笑腔、禁外部危机、禁推剧情）"'
+      ? '"string（大失败专属 50~90 字：贴合当前世界观与场景的意外突发事件/剧情急转弯，克制白描，把锅甩给下家，禁网文套路）"'
       : '""'
   },
   "suggestEnding": "boolean（仅当回合数>=5且刚好到达自然收尾点时为 true，否则 false）",
   "endingReason": "string（suggestEnding 为 true 时写1句克制理由，否则空字符串）",
   "nextCard": {
-    "type": "${nextCardPreferType}",
-    "prompt": "${
-      nextCardPreferType === 'event'
-        ? '14-28字贴合当前场景的自然环境变化'
-        : '严格2-5字具体名词或短语（禁长句）'
-    }",
+    "type": "keyword",
+    "prompt": "严格2-5字具体名词或短语（禁长句）",
     "hint": "10-20字简短提示",
-    "matchTokens": ["${
-      nextCardPreferType === 'event' ? '1个2-4字核心词' : '1到2个2-4字匹配词'
-    }"]
+    "matchTokens": ["1到2个2-4字匹配词"]
   }
 }`;
 
     const parsed = await generateOpenAICompatJson<{
       cardIntegrated?: boolean;
+      comment?: string;
+      expansion?: string;
+      twist?: string;
       cardFeedback?: string;
       gmContinuation?: string;
       criticalTwist?: string;
@@ -348,7 +370,7 @@ ${rollModeInstruction}
       nextCard?: unknown;
     }>({
       systemPrompt:
-        '你是“白描手法的纯画面扩写器”（@RuntimeEngine），绝不是剧情作者，绝不干涉或推动故事走向。铁律：1. 严禁新增玩家未提及的设定、线索、物品或角色；严禁替人物决定后续反应、情绪、立场或加新台词；严禁推进时间线或留悬念，画面必须定格在玩家写完的当前瞬间。2. gmContinuation 严格 50~90 字，短句为主，只用具体克制的名词和动词描写肉眼可见的肢体微动作、衣物褶皱、光线落点、声响等白描细节；严禁华丽形容词、比喻/拟人/排比、内心剖析和网文/言情词汇。3. 大失败（1~5点）同样用冷静白描，只写当前动作执行时的日常小翻车（没抓稳、打滑、磕到边角），禁搞笑腔和外部危机。4. cardFeedback 严格 15 字以内，平实克制，禁感叹号。只输出合法 JSON，使用简体中文。',
+        '你是故事接龙结算引擎（@RuntimeEngine），严格按三个解耦字段输出：1. comment（<=15字，克制冷幽默，点评切入点或脑洞，禁感叹号和机械扣分话术）；2. expansion（30~80字，随输入长度精炼控制，自然有活人感的白描扩写，绝对忠实玩家原文，禁新增设定/物品/线索/台词、禁推动剧情、禁生硬生理/解剖词如指腹/虎口/指节/喉结/锁骨/瞳孔、禁重复凑数道具）；3. twist（仅大失败1~5点时输出50~90字贴合当前场景的合逻辑突发事件或急转弯把锅留给下家，6~20点必须为空字符串）。nextCard 固定输出 2~5 字 keyword 词卡。只输出合法 JSON，使用简体中文。',
       userPrompt,
     });
 
@@ -357,18 +379,30 @@ ${rollModeInstruction}
       : cardMatched
       ? Boolean(parsed.cardIntegrated)
       : false;
-    const nextCard = normalizeAiGeneratedCard(
+    const rawNextCard = normalizeAiGeneratedCard(
       parsed.nextCard,
       `turn-${turnNumber + 1}`
     );
+    const nextCard =
+      rawNextCard && rawNextCard.type === 'keyword' ? rawNextCard : null;
 
-    const fallbackFeedback = isEventCard
+    const fallbackComment = isEventCard
       ? cardMatched
-        ? '按当前场景落笔。'
-        : '无效输入，扣四点。'
+        ? '接得稳，画面立住了。'
+        : '光顾着交白卷了。'
       : finalCardIntegrated
-      ? '关键词已落入画面。'
-      : `未含「${conditionCard.prompt ?? ''}」，扣四点。`;
+      ? '切入点挺刁钻，稳当。'
+      : '想法够野，漏了暗号。';
+
+    const rawComment = parsed.comment || parsed.cardFeedback || '';
+    const finalComment = sanitizeHostFeedback(rawComment, fallbackComment);
+
+    const rawExpansion = (parsed.expansion || parsed.gmContinuation || '').trim();
+    const finalExpansion =
+      rawExpansion || '手上的动作收住，衣角晃了一下，声响落在原地。';
+
+    const rawTwist = (parsed.twist || parsed.criticalTwist || '').trim();
+    const finalTwist = isCritFail && rawTwist ? rawTwist : '';
 
     return {
       status: 200,
@@ -377,17 +411,12 @@ ${rollModeInstruction}
         tier,
         tierLabel,
         cardIntegrated: finalCardIntegrated,
-        cardFeedback: sanitizeHostFeedback(
-          parsed.cardFeedback || '',
-          fallbackFeedback
-        ),
-        gmContinuation:
-          parsed.gmContinuation ||
-          '动作收住，衣角轻晃了一下，声音落在原地。',
-        criticalTwist:
-          tier === 'crit_fail' && parsed.criticalTwist
-            ? parsed.criticalTwist
-            : undefined,
+        comment: finalComment,
+        expansion: finalExpansion,
+        twist: finalTwist,
+        cardFeedback: finalComment,
+        gmContinuation: finalExpansion,
+        criticalTwist: finalTwist || undefined,
         suggestEnding: Boolean(parsed.suggestEnding) && turnNumber >= 5,
         endingReason: parsed.endingReason || '',
         ...(nextCard ? { nextCard } : {}),
@@ -425,14 +454,8 @@ export async function handleAiConditionCard(
           .filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
           .slice(-12)
       : [];
-    const preferType =
-      payload.preferType === 'event'
-        ? 'event'
-        : payload.preferType === 'keyword'
-        ? 'keyword'
-        : Math.random() < 0.35
-        ? 'event'
-        : 'keyword';
+    // Random between-turn W/EnvEvent is disabled; condition cards are strictly 2-5 char Assert keywords.
+    const preferType = 'keyword';
 
     if (!prologue.trim()) {
       return {
@@ -445,7 +468,7 @@ export async function handleAiConditionCard(
 
     const parsed = await generateOpenAICompatJson<Record<string, unknown>>({
       systemPrompt:
-        '你是克制精准的中文故事词卡生成器。你完全贴合当前故事画风：生成 keyword 时必须只给 2~5 个字的具体名词或短语（绝不写长句或修饰定语）；生成 event 时给一句 14~28 字的自然环境变动，并附 1 个 2~4 字可选核心词。严格只输出合法 JSON 对象。',
+        '你是克制精准的中文故事词卡生成器。你完全贴合当前故事画风，生成 keyword 时必须只给 2~5 个字的具体名词、动作或短语（绝不写长句或修饰定语）。严格只输出合法 JSON 对象。',
       userPrompt: `${contextText}
 
 ---
@@ -456,28 +479,20 @@ ${
     : ''
 }
 
-请为下一回合生成 1 张贴合当前画风的新条件卡（类型：${
-        preferType === 'event' ? 'event（突发环境事件背景）' : 'keyword（必含关键词 Assert）'
-      }）。
+请为下一回合生成 1 张贴合当前画风的新关键词卡（Assert）。
 严格输出合法 JSON 对象：
 {
   "type": "${preferType}",
-  "prompt": "${
-    preferType === 'event'
-      ? '14-28字贴合当前场景的自然环境变化（不强行玄幻）'
-      : '严格2-5字的具体物件/动作/短语（如：外卖单、旧硬币、裂屏手机、说漏嘴，绝不写整句或带数量修饰语）'
-  }",
+  "prompt": "严格2-5字的具体物件/动作/短语（如：外卖单、旧硬币、裂屏手机、说漏嘴，绝不写整句或带数量修饰语）",
   "hint": "10-20字简短提示",
-  "matchTokens": ["${
-    preferType === 'event' ? '1个2-4字可选核心词' : '1到2个2-4字匹配词'
-  }"]
+  "matchTokens": ["1到2个2-4字匹配词"]
 }`,
       temperature: 0.9,
       maxTokens: 350,
     });
 
     const card = normalizeAiGeneratedCard(parsed, `dyn-${Date.now()}`);
-    if (!card) {
+    if (!card || card.type !== 'keyword') {
       return {
         status: 500,
         body: { error: '动态词卡生成格式无效，请重试。' },

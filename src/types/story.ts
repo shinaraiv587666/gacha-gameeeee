@@ -31,6 +31,11 @@ export interface DiceRollOutcome {
   tier: RollTier;
   tierLabel: string;
   cardIntegrated: boolean;
+  /** Decoupled structured fields from @RuntimeEngine */
+  comment?: string;
+  expansion?: string;
+  twist?: string;
+  /** Backward-compatible aliases kept in sync with comment / expansion / twist */
   cardFeedback: string;
   gmContinuation: string;
   criticalTwist?: string;
@@ -113,7 +118,14 @@ export interface PendingResolution {
   wasPolished: boolean;
   conditionCard: ConditionCard;
   playerText: string;
-  phase: 'generating' | 'rolling' | 'locked' | 'revealing';
+  phase:
+    | 'generating'
+    | 'evaluating'
+    | 'comment'
+    | 'expansion'
+    | 'rolling'
+    | 'dice_locked'
+    | 'twist';
   displayRoll: number;
   gmOutcome?: DiceRollOutcome;
 }

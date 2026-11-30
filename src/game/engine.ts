@@ -194,10 +194,15 @@ export function computeSessionStats(
   let critSuccessCount = 0;
 
   for (const turn of turns) {
+    const expText = turn.gmOutcome.expansion || turn.gmOutcome.gmContinuation;
+    const twistText =
+      turn.gmOutcome.tier === 'crit_fail'
+        ? turn.gmOutcome.twist || turn.gmOutcome.criticalTwist || ''
+        : '';
     totalWords +=
       countCharacters(turn.playerText) +
-      countCharacters(turn.gmOutcome.gmContinuation) +
-      countCharacters(turn.gmOutcome.criticalTwist ?? '');
+      countCharacters(expText) +
+      countCharacters(twistText);
     rollSum += turn.gmOutcome.roll;
     if (turn.gmOutcome.tier === 'crit_fail') critFailCount += 1;
     if (turn.gmOutcome.tier === 'crit_success') critSuccessCount += 1;
@@ -238,23 +243,28 @@ export function exportNovelText(
   ];
 
   for (const turn of session.turns) {
+    const expText = turn.gmOutcome.expansion || turn.gmOutcome.gmContinuation;
+    const twistText =
+      turn.gmOutcome.tier === 'crit_fail'
+        ? turn.gmOutcome.twist || turn.gmOutcome.criticalTwist || ''
+        : '';
     if (includeGmLogs) {
       lines.push(
         `--- 第 ${turn.turnNumber} 回合 · ${turn.authorName}${turn.isAiStandIn ? '（AI补位）' : ''} · 条件卡[${turn.conditionCard.prompt}] ---`
       );
     }
     lines.push(turn.playerText);
+    lines.push(expText);
     if (includeGmLogs) {
       lines.push(
         `[AI 主持判定：D20 = ${turn.gmOutcome.roll} · ${turn.gmOutcome.tierLabel}${turn.gmOutcome.cardIntegrated ? ' · 已自然融入' : ' · 未触发词卡'}]`
       );
     }
-    lines.push(turn.gmOutcome.gmContinuation);
-    if (turn.gmOutcome.criticalTwist) {
+    if (twistText) {
       if (includeGmLogs) {
-        lines.push(`【大失败离谱反转】${turn.gmOutcome.criticalTwist}`);
+        lines.push(`【大失败突发反转】${twistText}`);
       } else {
-        lines.push(turn.gmOutcome.criticalTwist);
+        lines.push(twistText);
       }
     }
     lines.push('');

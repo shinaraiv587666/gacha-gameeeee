@@ -445,6 +445,7 @@ export default function App() {
     void requestAiConditionCard({
       session: snapshot,
       excludePrompts,
+      preferType: 'keyword',
     })
       .then(({ card: aiCard }) => {
         commitAndSyncSession({
@@ -519,36 +520,49 @@ export default function App() {
       wasPolished,
       conditionCard: activeSession.activeCard,
       playerText,
-      phase: 'rolling',
+      phase: 'evaluating',
       displayRoll: rollD20(),
     });
 
-    let apiDone = false;
-    let apiResult: DiceRollOutcome | null = null;
-    let apiError: unknown = null;
-
-    const apiPromise = requestGmResolve({
-      session: activeSession,
-      authorName: writer.name,
-      playerText,
-      conditionCard: activeSession.activeCard,
-      roll,
-      turnNumber: nextTurnNumber,
-      strictCardMatched,
-    })
-      .then((res) => {
-        apiResult = res;
-        apiDone = true;
-      })
-      .catch((err) => {
-        apiError = err;
-        apiDone = true;
+    let gmOutcome: DiceRollOutcome;
+    try {
+      gmOutcome = await requestGmResolve({
+        session: activeSession,
+        authorName: writer.name,
+        playerText,
+        conditionCard: activeSession.activeCard,
+        roll,
+        turnNumber: nextTurnNumber,
+        strictCardMatched,
       });
+    } catch (err: unknown) {
+      setPendingResolution(null);
+      setErrorMessage(
+        err instanceof Error
+          ? err.message
+          : 'RuntimeEngine 结算失败，请稍后重试。'
+      );
+      return false;
+    }
 
-    // Restrained rolling cadence for Logcat D20 evaluation
-    const decelerationSteps = [50, 60, 75, 95, 120, 155, 190];
+    // Layer 1: @RuntimeEngine comment
+    setPendingResolution((prev) =>
+      prev ? { ...prev, phase: 'comment', gmOutcome } : null
+    );
+    await sleep(220);
+
+    // Layer 2: Baimiao scene expansion
+    setPendingResolution((prev) =>
+      prev ? { ...prev, phase: 'expansion' } : null
+    );
+    await sleep(260);
+
+    // Layer 3: D20 roll below expansion
+    setPendingResolution((prev) =>
+      prev ? { ...prev, phase: 'rolling', displayRoll: rollD20() } : null
+    );
+    const decelerationSteps = [45, 55, 70, 90, 115, 145];
     for (let i = 0; i < decelerationSteps.length; i += 1) {
-      if (apiError) break;
       const ratio = i / (decelerationSteps.length - 1);
       playDiceTick(soundEnabledRef.current, ratio);
       setPendingResolution((prev) =>
@@ -557,44 +571,28 @@ export default function App() {
       await sleep(decelerationSteps[i]);
     }
 
-    while (!apiDone) {
-      playDiceTick(soundEnabledRef.current, 0.92);
-      setPendingResolution((prev) =>
-        prev ? { ...prev, displayRoll: rollD20() } : null
-      );
-      await Promise.race([apiPromise, sleep(220)]);
-    }
-
-    if (apiError || !apiResult) {
-      setPendingResolution(null);
-      setErrorMessage(
-        apiError instanceof Error
-          ? apiError.message
-          : 'DiceEngine 校验失败，请稍后重试。'
-      );
-      return false;
-    }
-
-    const gmOutcome: DiceRollOutcome = apiResult;
-
     setPendingResolution((prev) =>
       prev
         ? {
             ...prev,
-            phase: 'locked',
+            phase: 'dice_locked',
             displayRoll: gmOutcome.roll,
-            gmOutcome,
           }
         : null
     );
     playDiceRollSound(gmOutcome.tier, soundEnabledRef.current);
+    await sleep(280);
 
-    await sleep(320);
-
-    setPendingResolution((prev) =>
-      prev ? { ...prev, phase: 'revealing' } : null
-    );
-    await sleep(200);
+    // Layer 4 (only on crit_fail 1~5): Sudden Event / Plot Twist
+    const hasCritTwist =
+      gmOutcome.tier === 'crit_fail' &&
+      Boolean((gmOutcome.twist || gmOutcome.criticalTwist || '').trim());
+    if (hasCritTwist) {
+      setPendingResolution((prev) =>
+        prev ? { ...prev, phase: 'twist' } : null
+      );
+      await sleep(300);
+    }
 
     const newTurn: StoryTurn = {
       id: `turn-${Date.now()}`,
@@ -616,7 +614,10 @@ export default function App() {
       activeSession.currentTurnIndex
     );
 
-    let nextCard = gmOutcome.nextCard;
+    let nextCard =
+      gmOutcome.nextCard && gmOutcome.nextCard.type === 'keyword'
+        ? gmOutcome.nextCard
+        : undefined;
     let nextUsedIds = activeSession.usedCardIds;
     if (nextCard) {
       nextUsedIds = [...activeSession.usedCardIds, nextCard.id];

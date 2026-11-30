@@ -84,10 +84,12 @@ test('validateConditionCard strictly enforces keyword cards and never penalizes 
   assert.equal(checkEnvEventBonus('我顺手把门口那把红伞踢到墙角。', eventCard), true);
 });
 
-test('all universal keyword Assert cards are strictly 2-5 characters without sentence punctuation', () => {
-  const kwCards = UNIVERSAL_CONDITION_CARD_DECK.filter((c) => c.type === 'keyword');
-  assert.ok(kwCards.length >= 8);
-  for (const card of kwCards) {
+test('all universal condition cards are strictly 2-5 char Assert keywords (no random between-turn W/EnvEvent)', () => {
+  assert.ok(UNIVERSAL_CONDITION_CARD_DECK.length >= 10);
+  const evCards = UNIVERSAL_CONDITION_CARD_DECK.filter((c) => c.type === 'event');
+  assert.equal(evCards.length, 0);
+  for (const card of UNIVERSAL_CONDITION_CARD_DECK) {
+    assert.equal(card.type, 'keyword');
     assert.ok(
       card.prompt.length >= 2 && card.prompt.length <= 5,
       `Keyword "${card.prompt}" should be 2-5 chars`

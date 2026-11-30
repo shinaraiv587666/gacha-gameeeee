@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  AlertTriangle,
   Check,
   ChevronDown,
   ChevronUp,
@@ -401,6 +400,14 @@ export function PlayStage({
             const isEventCard = turn.conditionCard.type === 'event';
             const range = turnLineRanges[idx];
             const timeStr = formatTimeShort(turn.createdAt);
+            const gmComment =
+              turn.gmOutcome.comment || turn.gmOutcome.cardFeedback;
+            const gmExpansion =
+              turn.gmOutcome.expansion || turn.gmOutcome.gmContinuation;
+            const gmTwist =
+              turn.gmOutcome.tier === 'crit_fail'
+                ? (turn.gmOutcome.twist || turn.gmOutcome.criticalTwist || '').trim()
+                : '';
 
             return (
               <article
@@ -411,16 +418,6 @@ export function PlayStage({
                 <GutterColumn startLine={range.start} lineCount={range.count} />
 
                 <div className="flex-1 min-w-0 px-4 sm:px-6 py-3.5 space-y-3">
-                  {/* Optional Sudden Event Notice */}
-                  {isEventCard && (
-                    <div className="px-3 py-1.5 rounded bg-[#362E1F]/70 border border-[#E0AF68]/35 font-mono text-[11.5px] text-[#E0AF68] flex items-start gap-2">
-                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                      <span>
-                        W/EnvEvent: {turn.conditionCard.prompt}
-                      </span>
-                    </div>
-                  )}
-
                   {/* Player / AI Teammate Paragraph */}
                   <div className="space-y-1.5">
                     <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-[#7A7E85]">
@@ -463,7 +460,29 @@ export function PlayStage({
                     </div>
                   </div>
 
-                  {/* Compact Logcat D20 Resolution Strip */}
+                  {/* Layer 1 & Layer 2: @RuntimeEngine Comment -> Baimiao Expansion */}
+                  <div
+                    data-testid="turn-gm-block"
+                    className="pl-3.5 border-l-2 border-[#7A7E85]/60 space-y-1.5"
+                  >
+                    <div
+                      data-testid="turn-gm-comment"
+                      className="font-mono text-[11px] text-[#868A91] flex flex-wrap items-center gap-2"
+                    >
+                      <span className="text-[#B3AE60]">@RuntimeEngine</span>
+                      <span className="font-sans text-[#9DA0A8]">
+                        {gmComment}
+                      </span>
+                    </div>
+                    <p
+                      data-testid="turn-gm-expansion"
+                      className="text-[14.5px] leading-[1.85] text-[#BCBEC4] whitespace-pre-wrap"
+                    >
+                      {gmExpansion}
+                    </p>
+                  </div>
+
+                  {/* Layer 3: Compact Logcat D20 Resolution Strip */}
                   <div className="pt-0.5">
                     <LogcatDiceStrip
                       roll={turn.gmOutcome.roll}
@@ -473,30 +492,17 @@ export function PlayStage({
                     />
                   </div>
 
-                  {/* GM Resolution Prose (Subtle IDE System Output Block) */}
-                  <div className="pl-3.5 border-l-2 border-[#7A7E85]/60 space-y-1.5">
-                    <div className="font-mono text-[11px] text-[#868A91] flex flex-wrap items-center gap-2">
-                      <span className="text-[#B3AE60]">@RuntimeEngine</span>
-                      <span className="font-sans text-[#9DA0A8]">
-                        {turn.gmOutcome.cardFeedback}
-                      </span>
-                    </div>
-                    <p className="text-[14.5px] leading-[1.85] text-[#BCBEC4] whitespace-pre-wrap">
-                      {turn.gmOutcome.gmContinuation}
-                    </p>
-                  </div>
-
-                  {/* Critical Fail (1-5): Calm, Clear Red-Bordered IDE Exception Card (NO shake, NO flash) */}
-                  {turn.gmOutcome.criticalTwist && (
+                  {/* Layer 4 (Conditional): Only on Crit-Fail (1~5), Sudden Event / Plot Twist */}
+                  {gmTwist && (
                     <div
                       data-testid="crit-fail-twist-card"
                       className="rounded bg-[#2C1E21] border border-[#F75464]/55 border-l-4 border-l-[#F75464] px-3.5 py-2.5 space-y-1.5"
                     >
                       <div className="font-mono text-[11px] font-semibold text-[#F75464]">
-                        E/FATAL EXCEPTION: Unexpected Story Branch (Roll {turn.gmOutcome.roll}/20)
+                        E/FATAL EXCEPTION: Plot Twist (Roll {turn.gmOutcome.roll}/20)
                       </div>
                       <p className="text-[14.5px] leading-[1.85] text-[#F2D5D8] whitespace-pre-wrap">
-                        {turn.gmOutcome.criticalTwist}
+                        {gmTwist}
                       </p>
                     </div>
                   )}
@@ -505,7 +511,7 @@ export function PlayStage({
             );
           })}
 
-          {/* Pending Resolution Stream Block */}
+          {/* Pending Resolution Stream Block (Staged: Comment -> Expansion -> Dice -> Twist) */}
           {pendingResolution && (
             <div
               data-testid="pending-resolution-card"
@@ -522,38 +528,94 @@ export function PlayStage({
                     </span>
                   </div>
                 ) : (
-                  <>
-                    <div className="space-y-1">
-                      <div className="font-mono text-[11px] text-[#7A7E85]">
-                        // #{String(pendingResolution.turnNumber).padStart(2, '0')} ·{' '}
-                        <span className="text-[#56A8F5]">
-                          {pendingResolution.authorName}
-                        </span>
-                      </div>
-                      <div className="pl-3.5 border-l-2 border-[#56A8F5]/75">
-                        <p className="text-[15px] leading-[1.85] text-[#DFE1E5] whitespace-pre-wrap">
-                          {pendingResolution.playerText}
-                        </p>
-                      </div>
-                    </div>
+                  (() => {
+                    const phaseOrder = [
+                      'evaluating',
+                      'comment',
+                      'expansion',
+                      'rolling',
+                      'dice_locked',
+                      'twist',
+                    ];
+                    const stageIdx = phaseOrder.indexOf(pendingResolution.phase);
+                    const outcome = pendingResolution.gmOutcome;
+                    const pendingComment =
+                      outcome?.comment || outcome?.cardFeedback || '';
+                    const pendingExpansion =
+                      outcome?.expansion || outcome?.gmContinuation || '';
+                    const pendingTwist =
+                      outcome?.tier === 'crit_fail'
+                        ? (outcome.twist || outcome.criticalTwist || '').trim()
+                        : '';
 
-                    <LogcatDiceStrip
-                      roll={pendingResolution.displayRoll}
-                      tier={pendingResolution.gmOutcome?.tier}
-                      cardType={pendingResolution.conditionCard.type}
-                      cardIntegrated={pendingResolution.gmOutcome?.cardIntegrated}
-                      isRolling={pendingResolution.phase === 'rolling'}
-                    />
-
-                    {pendingResolution.phase === 'revealing' &&
-                      pendingResolution.gmOutcome && (
-                        <div className="pl-3.5 border-l-2 border-[#7A7E85]/60">
-                          <p className="text-[14.5px] leading-[1.85] text-[#BCBEC4] whitespace-pre-wrap">
-                            {pendingResolution.gmOutcome.gmContinuation}
-                          </p>
+                    return (
+                      <>
+                        <div className="space-y-1">
+                          <div className="font-mono text-[11px] text-[#7A7E85]">
+                            // #{String(pendingResolution.turnNumber).padStart(2, '0')} ·{' '}
+                            <span className="text-[#56A8F5]">
+                              {pendingResolution.authorName}
+                            </span>
+                          </div>
+                          <div className="pl-3.5 border-l-2 border-[#56A8F5]/75">
+                            <p className="text-[15px] leading-[1.85] text-[#DFE1E5] whitespace-pre-wrap">
+                              {pendingResolution.playerText}
+                            </p>
+                          </div>
                         </div>
-                      )}
-                  </>
+
+                        {pendingResolution.phase === 'evaluating' && (
+                          <div className="font-mono text-[11.5px] text-[#868A91] flex items-center gap-2">
+                            <span className="w-1.5 h-1.5 rounded-full bg-[#B3AE60] animate-pulse" />
+                            <span>@RuntimeEngine 正在评判并扩写画面…</span>
+                          </div>
+                        )}
+
+                        {stageIdx >= 1 && outcome && (
+                          <div className="pl-3.5 border-l-2 border-[#7A7E85]/60 space-y-1.5 animate-ide-fade">
+                            <div className="font-mono text-[11px] text-[#868A91] flex flex-wrap items-center gap-2">
+                              <span className="text-[#B3AE60]">@RuntimeEngine</span>
+                              <span className="font-sans text-[#9DA0A8]">
+                                {pendingComment}
+                              </span>
+                            </div>
+
+                            {stageIdx >= 2 && (
+                              <p className="text-[14.5px] leading-[1.85] text-[#BCBEC4] whitespace-pre-wrap animate-ide-fade">
+                                {pendingExpansion}
+                              </p>
+                            )}
+                          </div>
+                        )}
+
+                        {stageIdx >= 3 && (
+                          <div className="pt-0.5 animate-ide-fade">
+                            <LogcatDiceStrip
+                              roll={pendingResolution.displayRoll}
+                              tier={outcome?.tier}
+                              cardType={pendingResolution.conditionCard.type}
+                              cardIntegrated={outcome?.cardIntegrated}
+                              isRolling={pendingResolution.phase === 'rolling'}
+                            />
+                          </div>
+                        )}
+
+                        {stageIdx >= 5 && pendingTwist && (
+                          <div
+                            data-testid="crit-fail-twist-card"
+                            className="rounded bg-[#2C1E21] border border-[#F75464]/55 border-l-4 border-l-[#F75464] px-3.5 py-2.5 space-y-1.5 animate-ide-fade"
+                          >
+                            <div className="font-mono text-[11px] font-semibold text-[#F75464]">
+                              E/FATAL EXCEPTION: Plot Twist (Roll {outcome?.roll}/20)
+                            </div>
+                            <p className="text-[14.5px] leading-[1.85] text-[#F2D5D8] whitespace-pre-wrap">
+                              {pendingTwist}
+                            </p>
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()
                 )}
               </div>
             </div>

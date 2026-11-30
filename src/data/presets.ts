@@ -5,9 +5,9 @@ export const DEFAULT_FREEFORM_GENRE_NAME = '自由创作';
 export const DEFAULT_UNTITLED_STORY = '未命名故事';
 
 /**
- * 完全通用、不挑时代与题材的兜底词卡与突发事件池。
- * - keyword (Assert): 严格限制为 2~5 字的具体词或短语，方便自然融入且精准校验。
- * - event (W/EnvEvent): 仅作剧情背景提示，不走整句精确匹配扣分。
+ * 完全通用、不挑时代与题材的兜底关键词词卡池（Assert）。
+ * - 所有词卡严格限制为 2~5 字具体词或短语，方便自然融入与精准校验。
+ * - 已关闭回合间随机 W/EnvEvent，所有突发事件统一由大失败（1~5 点）触发。
  */
 export const UNIVERSAL_CONDITION_CARD_DECK: ConditionCard[] = [
   {
@@ -91,52 +91,20 @@ export const UNIVERSAL_CONDITION_CARD_DECK: ConditionCard[] = [
     matchTokens: ['裂屏手机', '手机'],
   },
   {
-    id: 'uni-ev-1',
-    type: 'event',
-    label: '突发环境事件',
-    prompt: '头顶的灯突然闪了两下，隔壁传出一声闷响',
-    hint: '场景背景提示，顺势接戏即可，无需照抄原文。',
-    matchTokens: ['闷响'],
+    id: 'uni-kw-11',
+    type: 'keyword',
+    label: '必含关键词卡',
+    prompt: '门卡',
+    hint: '顺手刷一下、掏错或掉在地上都行。',
+    matchTokens: ['门卡', '工卡'],
   },
   {
-    id: 'uni-ev-2',
-    type: 'event',
-    label: '突发环境事件',
-    prompt: '门缝底下忽然塞进来一张折成方块的便签',
-    hint: '场景背景提示，顺势接戏即可，无需照抄原文。',
-    matchTokens: ['便签'],
-  },
-  {
-    id: 'uni-ev-3',
-    type: 'event',
-    label: '突发环境事件',
-    prompt: '窗外一阵穿堂风刮过，把桌上的几页纸吹散一地',
-    hint: '场景背景提示，顺势接戏即可，无需照抄原文。',
-    matchTokens: ['穿堂风'],
-  },
-  {
-    id: 'uni-ev-4',
-    type: 'event',
-    label: '突发环境事件',
-    prompt: '角落里不知谁的闹钟突然响起，还是老式广播体操旋律',
-    hint: '场景背景提示，顺势接戏即可，无需照抄原文。',
-    matchTokens: ['闹钟'],
-  },
-  {
-    id: 'uni-ev-5',
-    type: 'event',
-    label: '突发环境事件',
-    prompt: '门外有人轻轻敲了三下，隔着门喊错了一个名字',
-    hint: '场景背景提示，顺势接戏即可，无需照抄原文。',
-    matchTokens: ['敲门'],
-  },
-  {
-    id: 'uni-ev-6',
-    type: 'event',
-    label: '突发环境事件',
-    prompt: '天花板忽然掉下来一小块墙皮，正好落在两人中间',
-    hint: '场景背景提示，顺势接戏即可，无需照抄原文。',
-    matchTokens: ['墙皮'],
+    id: 'uni-kw-12',
+    type: 'keyword',
+    label: '必含关键词卡',
+    prompt: '手写收据',
+    hint: '随手塞兜里、拍桌上或拿来对账。',
+    matchTokens: ['手写收据', '收据'],
   },
 ];
 
